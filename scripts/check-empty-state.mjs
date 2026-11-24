@@ -560,7 +560,9 @@ try {
   }
 
   // E3 已接线（P2）：逐页 banner 校验在页面循环内完成；此处仅打印分母口径便于对账
-  console.log('E3 分母（块清单 md5=' + BLOCKS_MD5 + '）：' + ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?')).join(' / '))
+  const blockCounts = ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?'))
+  const blockTotal = Array.isArray(BLOCKS_DOC.overview) ? ['overview', 'tasks', 'workitem', 'member'].reduce((n, k) => n + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : 0), 0) : 0
+  console.log('E3 分母（块清单 md5=' + BLOCKS_MD5 + '，单位=块，合计=' + blockCounts.join('+') + '=' + blockTotal + '）：' + blockCounts.join(' / '))
   // 未接线判据必须逐条 SKIP 并写明批次（Lead 硬条件：不许静默 PASS，否则「19 条」会被读成「已验证 19 条」）
   // E5（P4 接线）：读取失败必须走 .bd-error-banner，且横幅里要有可读原因（≥6 码点）。
   // 注入方式：--inject=live503（服务端把 /api/live 固定回 503），未注入时记 SKIP 并写明所需参数（不许静默 PASS）
