@@ -529,7 +529,7 @@ try {
       const hiddenOnly = attrib.hid.filter((id) => absentIds.indexOf(id) >= 0 && attrib.vis.indexOf(id) < 0)
       const visMissing = absentIds.filter((id) => attrib.vis.indexOf(id) < 0)
       check('E3.0b ' + p.page + ' 归因只数可见节点且按最近 data-block 祖先（hidden 计入=0）', hiddenOnly.length === 0 && visMissing.length === 0, 'attributedVisible=' + (absentIds.filter((id) => attrib.vis.indexOf(id) >= 0).length + '/' + absentIds.length) + ' nearestMissing=[' + visMissing.join(',') + '] 歧义=[' + (attrib.amb || []).join(',') + '] hiddenOnly=' + hiddenOnly.length + ' 缺可见=[' + visMissing.join(',') + ']')
-      check('E3.2 ' + p.page + ' data-unavailable-count 等于页面分子（与 E3.3 的 absent 对账互补）/ total 等于块数 / 载体类名', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total && carrier.ok, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total + ' carrier=' + carrier.cls + ' carrierOk=' + carrier.ok + ' demoNote=' + carrier.demo)
+      check('E3.2 ' + p.page + ' data-unavailable-count 等于块清单 source=absent 块数 / total 等于块数 / 载体类名', !!m && Number(b.count) === absent && Number(b.count) === Number(m[2]) && Number(b.total) === total && carrier.ok, 'count=' + b.count + ' absent=' + absent + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total + ' carrier=' + carrier.cls + ' carrierOk=' + carrier.ok + ' demoNote=' + carrier.demo)
       // E6（P3 已接线）：E6.1 无源块不得渲染成 0（必须出现「未采集」）；E6.2 有源计数块真 0 必须显示 0（不得写未采集）
       if (want('E6')) {
         const blockIds = (list || []).map((x) => x.id)
