@@ -46,7 +46,7 @@
       var el = document.getElementById(id)
       if (el) el.innerHTML = '<p class="bd-error-banner">读取失败：' + esc(reason) + '（读取不到不等于没有数据；' + window.BD2Gap.reason('D8') + '仅用于有源无值）</p>'
     })
-    ;['bd-org-kpi-roles', 'bd-org-kpi-agents', 'bd-org-kpi-online', 'bd-tasks-kpi-total', 'bd-tasks-kpi-doing', 'bd-tasks-kpi-blocked', 'bd-tasks-kpi-latest'].forEach(function (id) {
+    ;['bd-org-kpi-roles', 'bd-org-kpi-agents', 'bd-org-kpi-online', 'bd-tasks-kpi-total', 'bd-tasks-kpi-doing', 'bd-tasks-kpi-blocked', 'bd-tasks-kpi-done', 'bd-tasks-kpi-latest'].forEach(function (id) {
       var el = document.getElementById(id); if (el) el.textContent = window.BD2Gap.reason('D8')
     })
     var t = document.getElementById('bd-data-time'); if (t) t.textContent = window.BD2Gap.reason('D5')
@@ -565,6 +565,8 @@
     if ($('#bd-tasks-kpi-total')) $('#bd-tasks-kpi-total').textContent = String(by.length)
     if ($('#bd-tasks-kpi-doing')) $('#bd-tasks-kpi-doing').textContent = openN + ' 条'
     if ($('#bd-tasks-kpi-blocked')) $('#bd-tasks-kpi-blocked').textContent = blockedN + ' 条'
+    // 0.14.3 P3：第 5 个 KPI「完成」（status=done 计数，与线任务列表同源口径）
+    if ($('#bd-tasks-kpi-done')) $('#bd-tasks-kpi-done').textContent = String(by.filter(function (t) { return t.status === 'done' }).length)
     if ($('#bd-tasks-kpi-latest')) $('#bd-tasks-kpi-latest').textContent = latest ? new Date(latest).toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5) : window.BD2Gap.reason('D8')
     if ($('#bd-tasks-summary')) $('#bd-tasks-summary').textContent = '线任务 ' + by.length + ' 个 · 消息 ' + by.reduce(function (a, x) { return a + (x.messageCount || 0) }, 0) + ' 条（消息口径）· 最近 ' + (latest ? new Date(latest).toLocaleString('zh-CN', { hour12: false }) : window.BD2Gap.reason('D8'))
     function avatar(name) {

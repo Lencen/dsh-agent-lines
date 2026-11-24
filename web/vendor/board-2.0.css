@@ -987,7 +987,8 @@ body.bd-sheet-open { overflow: hidden; }
   .bd-view[data-view="tasks"] .bd-tasks-gmeta { row-gap: 2px; }
 }
 /* ===== 密度修正 v1.1（2026-11-13）：4 KPI / 精简卡片 / 显示更多 / 未关联提示 ===== */
-.bd-tasks-kpi { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--bd-gap); margin-bottom: var(--bd-section-gap); }
+/* 0.14.3 P3：任务页 KPI 4 -> 5 项（新增「完成」）；宽屏 5 栏，窄屏 2 栏且末卡占满整行 */
+.bd-tasks-kpi { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--bd-gap); margin-bottom: var(--bd-section-gap); }
 .bd-tasks-kpi-card { background: var(--bd-surface); border: 1px solid var(--bd-border); border-radius: var(--bd-radius); box-shadow: var(--bd-shadow-card); padding: var(--bd-sp-3) var(--bd-card-pad); display: flex; flex-direction: column; gap: 2px; }
 .bd-tasks-kpi-label { color: var(--bd-text-muted); font-size: var(--bd-fs-sm); line-height: var(--bd-lh-sm); }
 .bd-tasks-kpi-value { font-size: var(--bd-fs-num); line-height: var(--bd-lh-num); font-weight: var(--bd-fw-strong); }
@@ -1444,6 +1445,8 @@ body.bd-member-open { overflow: hidden; }
   .bd-view[data-view="tasks"] .bd-view-sub { display: none; }
   .bd-view[data-view="tasks"] .bd-tasks-kpi { gap: var(--bd-sp-2); margin-bottom: var(--bd-sp-2); }
   .bd-view[data-view="tasks"] .bd-tasks-kpi-card { padding: var(--bd-sp-2) var(--bd-sp-3); gap: 0; }
+  .bd-view[data-view="tasks"] .bd-tasks-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bd-view[data-view="tasks"] .bd-tasks-kpi-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .bd-view[data-view="tasks"] .bd-tasks-kpi-hint { display: none; }
   .bd-view[data-view="tasks"] .bd-tasks-kpi-value { font-size: 18px; line-height: 24px; }
   .bd-view[data-view="tasks"] .bd-tasks-tabs { flex-wrap: nowrap; overflow-x: auto; margin-bottom: var(--bd-sp-2); }

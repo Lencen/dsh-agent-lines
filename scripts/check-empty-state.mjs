@@ -430,6 +430,25 @@ try {
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
       check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
+      // E6（P3 已接线）：E6.1 无源块不得渲染成 0（必须出现「未采集」）；E6.2 有源计数块真 0 必须显示 0（不得写未采集）
+      if (want('E6')) {
+        const blockIds = (list || []).map((x) => x.id)
+        const e6Expr = "(function(ids){var out={};ids.forEach(function(id){var el=document.querySelector('[data-block=\"'+id+'\"]');out[id]=el?((el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,60)):null});return JSON.stringify(out)})(" + JSON.stringify(blockIds) + ")"
+        const texts = JSON.parse(String(await evaluate(e6Expr)))
+        const absentBad = (list || []).filter((x) => x.source === 'absent').filter((x) => {
+          const t = texts[x.id]
+          // 只抓「无源却把 0 当结果」：出现 0 条/个/次 且没有未采集标记（容器内混排真实内容不算违规）
+          if (t == null) return true
+          return /(^|[^0-9])0\s*(条|个|次)/.test(t) && !/未采集/.test(t)
+        }).map((x) => x.id)
+        check('E6.1 ' + p.page + ' 无源块不得渲染为 0（须现未采集）', absentBad.length === 0, 'absent=' + absent + ' bad=[' + absentBad.join(',') + ']' + (absentBad.length ? ' 首例文本=' + JSON.stringify((texts[absentBad[0]] || '').slice(0, 50)) : ''))
+        // E6.2 落在具体计数元素上（容器内混排会掩盖单个值）：有源计数必须是数字，不得写成「未采集/该字段未接入」
+        const COUNT_IDS = ['bd-tasks-kpi-total', 'bd-tasks-kpi-doing', 'bd-tasks-kpi-blocked', 'bd-tasks-kpi-done', 'bd-ov-lines-count', 'bd-tasks-summary']
+        const cntExpr = "(function(ids){var out={};ids.forEach(function(id){var el=document.getElementById(id);if(el)out[id]=(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,24)});return JSON.stringify(out)})(" + JSON.stringify(COUNT_IDS) + ")"
+        const cnt = JSON.parse(String(await evaluate(cntExpr)))
+        const presentBad = Object.keys(cnt).filter((id) => !/\d/.test(cnt[id]) || /未采集|未接入/.test(cnt[id]))
+        check('E6.2 ' + p.page + ' 有源真 0 必须显示 0（不得写未采集）', presentBad.length === 0, '计数元素=' + Object.keys(cnt).length + ' bad=[' + presentBad.join(',') + ']' + (presentBad.length ? ' 首例=' + JSON.stringify(cnt[presentBad[0]]) : ''))
+      }
       check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
   }
@@ -456,10 +475,7 @@ try {
     skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未接线（P4 批次）')
     skip('E5.2 出错区块含失败原因 ≥6 字', '未接线（P4 批次）；workitem 失败态尚未实现。覆盖范围：board2 页（overview/tasks/workitem/member）；legacy 冻结壳不在范围内，见 docs/KNOWN_ISSUES.md「legacy 壳读取失败仍显示旧文案」（Lead 2026-11-25T03:19 裁定：不解冻 legacy）')
   }
-  if (want('E6')) {
-    skip('E6.1 有源字段的 0 不得显示为未采集', '未接线（P3 批次）')
-    skip('E6.2 完成数 0 与未采集区分（按块清单 source=present/absent）', '未接线（P3 批次）')
-  }
+  // E6 已接线（P3）：逐页校验在页面循环内完成（E6.1 无源块须现未采集；E6.2 有源计数块真 0 显示 0）
 
   console.log('')
   console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
