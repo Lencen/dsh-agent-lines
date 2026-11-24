@@ -1192,6 +1192,9 @@ body.bd-sheet-open { overflow: hidden; }
 .bd-wi-table th, .bd-wi-table td { text-align: left; padding: var(--bd-sp-1) var(--bd-sp-2); border-bottom: 1px solid var(--bd-border); white-space: nowrap; }
 .bd-wi-table th { color: var(--bd-text-muted); font-weight: normal; font-size: var(--bd-fs-xs); }
 .bd-wi-table .bd-wi-td-name { white-space: normal; overflow-wrap: anywhere; min-width: 150px; }
+/* 0.14.3 硬待办（SPEC v2.8 §wi-table）：owner / 产出 两处 126px 值单元格原为 nowrap+ellipsis 截断，违反 E7.4「禁截断」；
+   改为换行（不截断），表格仍可横向滚动，首列 sticky 不变 */
+.bd-wi-table td { white-space: normal; overflow-wrap: anywhere; }
 .bd-wi-table th:nth-child(1), .bd-wi-table td:nth-child(1) { min-width: 56px; }
 .bd-wi-table th:nth-child(2) { min-width: 150px; }
 .bd-wi-tr-l3 td:first-child { padding-left: calc(var(--bd-sp-2) + var(--bd-gantt-l3-indent)); }

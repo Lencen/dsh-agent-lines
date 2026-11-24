@@ -96,6 +96,14 @@ function splitSegments (text) {
 }
 
 // R7：样例期望值的唯一事实源就是这张表（判据正文不再重抄数字，避免两处漂移）
+// 码点口径（Lead 裁定②，2026-11-25T02:49）：去掉空格后的 Unicode 码点数，中点「·」计 1
+const cpLen = (s) => Array.from(String(s == null ? '' : s).split(' ').join('')).length
+const CODEPOINT_CASES = [
+  { text: '未采集·D10', expect: 7, why: '无空格 7 cp（中点计 1）' },
+  { text: '未采集 · D10', expect: 7, why: '带空格仍 7 cp（空格不计）' },
+  { text: '未采集D10', expect: 6, why: '6 cp' }
+]
+
 const SELFTEST_CASES = [
   { text: '未采集（快照过期 · 最近更新 2026-11-20）', expect: 2, segs: ['未采集（快照过期', '最近更新 2026-11-20）'], why: 'D5 括号内 1 个中点 -> 2 段，不得切成 4 段' },
   { text: 'agent 实例未采集 · D2：官方未提供（members[] 只有 lead）', expect: 2, segs: ['agent 实例未采集', 'D2：官方未提供（members[] 只有 lead）'], why: 'B 档 1 个中点 -> 2 段' },
@@ -105,6 +113,13 @@ const SELFTEST_CASES = [
 ]
 
 function runSelftest () {
+  let cpOk = true
+  for (const c of CODEPOINT_CASES) {
+    const got = cpLen(c.text)
+    const pass = got === c.expect
+    if (!pass) cpOk = false
+    console.log((pass ? 'PASS ' : 'FAIL ') + 'E7.4 selftest 码点 inline=' + got + 'cp 期望=' + c.expect + 'cp 样本「' + c.text + '」（' + c.why + '）')
+  }
   const samples = SELFTEST_CASES
   let bad = 0
   for (const s of samples) {
@@ -116,8 +131,9 @@ function runSelftest () {
     if (!pass) bad += 1
     console.log((pass ? 'PASS ' : 'FAIL ') + 'E1.2 selftest 切段=' + got + ' 期望=' + s.expect + ' 样本「' + s.text.slice(0, 30) + '」' + (s.why ? '（' + s.why + '）' : ''))
   }
+  console.log('E7.4 码点自测: ' + (cpOk ? 'PASS (' + CODEPOINT_CASES.length + ' 例)' : 'FAIL'))
   console.log('E1.2 selftest: ' + (bad ? 'FAIL (' + bad + ')' : 'PASS (' + samples.length + ' 样本)'))
-  return bad === 0
+  return bad === 0 && cpOk
 }
 
 if (selftestOnly) process.exit(runSelftest() ? 0 : 1)
@@ -238,11 +254,18 @@ try {
     for (let i = 0; i < tries; i++) { if (await evaluate(expr).catch(() => false) === true) return true; await sleep(ms) }
     return false
   }
+  // 渲染重试：workitem/board 页是异步拉 /api/live 后填空态，偶发「首帧 0 节点」或缓存旧帧；
+  // 0 节点时换缓存穿透参数再打一次，仍为 0 才判红（避免把抖动当成本次改动打坏了）
   const openPage = async (path) => {
-    await send('Page.navigate', { url: url + path })
-    await waitFor('document.readyState === "complete" && !!document.querySelector(".bd-unavailable")', 80, 250)
-    await sleep(600)
-    return JSON.parse(String(await evaluate(COLLECT)))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const u = attempt === 0 ? path : path + (path.includes('?') ? '&' : '?') + '__retry=' + attempt + '&t=' + Date.now()
+      await send('Page.navigate', { url: url + u })
+      await waitFor('document.readyState === "complete" && !!document.querySelector(".bd-unavailable")', 80, 250)
+      await sleep(600)
+      const nodes = JSON.parse(String(await evaluate(COLLECT)))
+      if (nodes.length) return nodes
+    }
+    return []
   }
 
   // 事实源锚点（QA 骨架预留位）：判定行必须能看到这两个 md5，便于对上「当时按哪版跑」
@@ -320,8 +343,16 @@ try {
       check('E1.5 ' + p.page + ' 裸「未采集」文本节点=0', bare.n === 0, 'bare=' + bare.n + (bare.sample && bare.sample.length ? ' 例=' + JSON.stringify(bare.sample) : ''))
     }
     if (want('E4')) {
-      const hit = await evaluate('(function(){var t=document.body.innerText||"";return /暂无数据|敬请期待|数据同步中/.test(t)})()')
-      check('E4 ' + p.page + ' 禁用词零命中（运行时）', hit === false, 'hit=' + hit)
+      // v1.4 ③：E4 是 E1.1 的补充防线，必须「实跑」而非「声明」——E1.1 未跑或红，E4 记未覆盖，不记 PASS
+      const e11Red = failures.filter((x) => String(x).startsWith('E1.1')).length
+      if (!want('E1.1')) {
+        skip('E4 ' + p.page + ' 禁用词零命中（运行时）', '未覆盖：E1.1 未实跑（--only 未含 E1.1）')
+      } else if (e11Red > 0) {
+        skip('E4 ' + p.page + ' 禁用词零命中（运行时）', '未覆盖：E1.1 红 ' + e11Red + ' 条，E4 不单独成立')
+      } else {
+        const hit = await evaluate('(function(){var t=document.body.innerText||"";return /暂无数据|敬请期待|数据同步中/.test(t)})()')
+        check('E4 ' + p.page + ' 禁用词零命中（运行时，E1.1 已 PASS）', hit === false, 'hit=' + hit)
+      }
     }
     if (want('E7')) {
       const shortOnes = nodes.filter((n) => !WHITELIST_RE.test(n.text))
@@ -338,20 +369,26 @@ try {
         check('E7.2 ' + p.page + ' 短形可展开且详情可见', badExpand.length === 0, 'short=' + shortOnes.length + ' bad=' + badExpand.length + (badExpand[0] ? ' 首例=' + badExpand[0].id : ''))
         const titleOnly = after.filter((n) => isShort(n) && n.title && (!n.detail || !n.detailBox || n.detailBox[0] <= 0))
         check('E7.3 ' + p.page + ' 原因不只在 title', titleOnly.length === 0, 'bad=' + titleOnly.length)
-        const badLen = after.filter((n) => isShort(n) && (Array.from(n.text).length > 8 || (n.detail && Array.from(n.detail).length > 48) || /ellipsis/.test(n.overflow) || n.clamp !== 'none'))
-        check('E7.4 ' + p.page + ' 行内<=8字 详情<=48字 禁 ellipsis/clamp', badLen.length === 0, 'bad=' + badLen.length + (badLen[0] ? ' 首例=' + JSON.stringify({ t: badLen[0].text, d: (badLen[0].detail || '').length, o: badLen[0].overflow, c: badLen[0].clamp }) : ''))
+        // 码点口径（Lead 裁定②）：去掉空格后按 Unicode 码点数计，中点「·」计 1（'未采集·D10'=7 / '未采集 · D10'=7 / '未采集D10'=6）
+        const cpLen = (s) => Array.from(String(s == null ? '' : s).split(' ').join('')).length
+        const badLen = after.filter((n) => isShort(n) && (cpLen(n.text) > 8 || cpLen(n.detail) > 48 || /ellipsis/.test(n.overflow) || n.clamp !== 'none'))
+        check('E7.4 ' + p.page + ' 行内<=8cp 详情<=48cp 禁 ellipsis/clamp', badLen.length === 0, 'bad=' + badLen.length + (badLen[0] ? ' 首例=' + JSON.stringify({ t: badLen[0].text, inline: cpLen(badLen[0].text) + 'cp', d: cpLen(badLen[0].detail), o: badLen[0].overflow, c: badLen[0].clamp }) : ''))
         const badBox = after.filter((n) => isShort(n) && (n.box[0] < 24 || n.box[1] < 24))
         check('E7.5 ' + p.page + ' 命中区>=24x24', badBox.length === 0, 'bad=' + badBox.length + (badBox[0] ? ' 首例=' + JSON.stringify(badBox[0].box) : ''))
       } else {
         check('E7.2 ' + p.page + ' 短形可展开且详情可见', true, 'short=0（全部含白名单词，E7.1 免控件）')
       }
+      // v1.4 ②：E7.1 输入限缩为「该节点自身可见文本」，不得借同块相邻文本（COLLECT 取的是节点自身 innerText，邻块蹭词不算）
       const visible = nodes.filter((n) => WHITELIST_RE.test(n.text))
       check('E7.1 ' + p.page + ' 原因可见（含白名单词）', visible.length + shortOnes.length === nodes.length, 'visible=' + visible.length + ' short=' + shortOnes.length)
     }
   }
-  check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
+  if (want('E7')) check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
 
-  if (want('E4')) {
+  const e11RedFinal = failures.filter((x) => String(x).startsWith('E1.1')).length
+  if (want('E4') && (!want('E1.1') || e11RedFinal > 0)) {
+    skip('E4 源码禁用词零命中', (!want('E1.1') ? '未覆盖：E1.1 未实跑' : '未覆盖：E1.1 红 ' + e11RedFinal + ' 条'))
+  } else if (want('E4')) {
     const srcs = ['web/board.html', 'web/workitem.html', 'web/member.html', 'web/vendor/board2-core.js', 'web/vendor/board2-data.js', 'web/vendor/board2-cost.js', 'web/vendor/board2-gap.js']
     const hits = []
     for (const f of srcs) {
@@ -364,10 +401,22 @@ try {
 
   if (want('E3')) {
     const perPage = ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?')).join(' / ')
-    skip('E3 顶部总述', 'P2 批次接线（banner + 分母）；块清单 md5=' + BLOCKS_MD5 + '；分母 ' + perPage)
+    console.log('E3 分母（P2 用）：' + perPage + '；块清单 md5=' + BLOCKS_MD5)
   }
-  if (want('E5')) skip('E5 读取失败注入', 'P4 批次接线（--inject=live503）')
-  if (want('E6')) skip('E6 0≠未采集', 'P3 批次接线（按块清单 source=absent/present 断言）')
+  // 未接线判据必须逐条 SKIP 并写明批次（Lead 硬条件：不许静默 PASS，否则「19 条」会被读成「已验证 19 条」）
+  if (want('E3')) {
+    skip('E3.1 页内总述「本页 N 块中 M 块未采集」', '未接线（P2 批次）')
+    skip('E3.2 data-unavailable-count 等于块清单 source=absent 块数', '未接线（P2 批次）；分母来源 criteria/empty-state-blocks.json md5=' + BLOCKS_MD5)
+    skip('E3.3 块数与实际渲染一致（空集不假绿，§16）', '未接线（P2 批次）')
+  }
+  if (want('E5')) {
+    skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未接线（P4 批次）')
+    skip('E5.2 出错区块含失败原因 ≥6 字', '未接线（P4 批次）；workitem 失败态尚未实现，P1 不宣称达成')
+  }
+  if (want('E6')) {
+    skip('E6.1 有源字段的 0 不得显示为未采集', '未接线（P3 批次）')
+    skip('E6.2 完成数 0 与未采集区分（按块清单 source=present/absent）', '未接线（P3 批次）')
+  }
 
   console.log('')
   console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
