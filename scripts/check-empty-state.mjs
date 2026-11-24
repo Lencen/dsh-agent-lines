@@ -59,7 +59,7 @@ const viewport = Number(val('--viewport') || 1440)
 const REASONS_FILE = join(repo, 'criteria/empty-state-reasons.json')
 if (!existsSync(REASONS_FILE)) {
   console.log('FAIL 找不到 criteria/empty-state-reasons.json（判据 v1.5 的唯一事实源）')
-  process.exit(1)
+  process.exit(2) // 事实源不可读：与「门禁判据失败(1)」区分开，按 fail-closed 约定退 2
 }
 // 块清单（判据 E3.2 分母；所有者=QA，本仓只放原样副本，dev 不得改内容）
 const BLOCKS_FILE = join(repo, 'criteria/empty-state-blocks.json')
@@ -422,11 +422,22 @@ try {
       const list = Array.isArray(BLOCKS_DOC[p.page]) ? BLOCKS_DOC[p.page] : []
       const total = list.length
       const absent = list.filter((b) => b.source === 'absent').length
-      const b = JSON.parse(String(await evaluate(BANNER)))
+      // banner 由轮询重算，首测可能落在一次重渲染中间 -> missing 非空时等一轮再取一次（与 0 节点重试同策略）
+      let b = JSON.parse(String(await evaluate(BANNER)))
+      if (b && b.missing) { await sleep(800); b = JSON.parse(String(await evaluate(BANNER))) }
       const m = /本页\s*(\d+)\s*块中\s*(\d+)\s*块未采集/.exec(b.text || '')
       // E3.0（Lead P2 第 6 件）：块清单里每个块 id 都必须在页面上有 data-block 容器，缺一即红（不许靠 label 文本兜底）
       const anchorExpr = "(function(ids){return JSON.stringify(ids.filter(function(id){return !document.querySelector('[data-block=\"'+id+'\"]')}))})(" + JSON.stringify((list || []).map((x) => x.id)) + ")"
       const noAnchor = JSON.parse(String(await evaluate(anchorExpr))).map((id) => ({ id: id }))
+      // E1.1c（Lead 02:51 裁定）：页面实际生效的词表必须等于仓内 criteria/empty-state-reasons.json 的 whitelist，
+      // 且 D 映射的 kind 必须等于文件里的 suffix —— 禁止代码内硬编码词表成为事实源
+      const liveExpr = "(function(){var g=window.BD2Gap;if(!g)return JSON.stringify({ok:false});var kinds={};Object.keys(g.GAPS).forEach(function(k){kinds[k]=g.GAPS[k].kind});return JSON.stringify({ok:true,reasons:g.REASONS,kinds:kinds,state:(g.reasonsFileState&&g.reasonsFileState())||'?'})})()"
+      let live = JSON.parse(String(await evaluate(liveExpr)))
+      if (live && live.ok && live.state !== 'loaded') { await sleep(500); live = JSON.parse(String(await evaluate(liveExpr))) }
+      const fileKinds = {}; for (const k of Object.keys(REASON_MAP)) if (REASON_MAP[k] && REASON_MAP[k].suffix) fileKinds[k] = REASON_MAP[k].suffix
+      const vocabOk = !!live.ok && live.state === 'loaded' && JSON.stringify(live.reasons) === JSON.stringify(REASONS) &&
+        Object.keys(fileKinds).every((k) => !live.kinds || live.kinds[k] === fileKinds[k])
+      check('E1.1c ' + p.page + ' 页面词表读文件且与 reasons.json 一致', vocabOk, 'state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
       check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)

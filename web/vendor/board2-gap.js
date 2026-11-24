@@ -17,7 +17,10 @@
 (function () {
   'use strict'
   // 与 criteria/empty-state-reasons.json 的 whitelist 逐项一致（门禁会对账，别只改这里）
+  // 词表不在代码里定稿：启动后从 /vendor/empty-state-reasons.json（= 仓内 criteria/，owner=QA）读取并覆盖；
+  // 这里只放一份「文件读不到时的只读兜底」，gate 的 E1.1c 会比对页面实际生效词表与文件是否一致
   var REASONS = ['本线无此类数据', '快照过期', '快照缺失', '官方未提供', '契约未实现', '该字段未接入']
+  var REASONS_FILE_STATE = 'pending'
   var GAPS = {
     D1: { kind: '未接入', reason: '契约未实现', grade: 'A', fix: 'work-items 契约落地后本区显示真实任务' },
     D2: { kind: '未采集', reason: '官方未提供', grade: 'B', fix: '官方 members[] 给出 line 归属后显示实例数' },
@@ -196,6 +199,25 @@
       '<span class="bd-gap-detail" id="bd-gap-banner-detail" hidden>' + REASONS.join(' / ') + '</span>'
     return bannerState
   }
+  // 从事实源重载词表与 D 映射（mapping.reason / mapping.suffix 覆盖内置 GAPS）
+  function loadReasons () {
+    fetch('/vendor/empty-state-reasons.json', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null
+    }).then(function (j) {
+      if (!j) { REASONS_FILE_STATE = 'unavailable'; return }
+      if (Array.isArray(j.whitelist) && j.whitelist.length) REASONS = j.whitelist.slice()
+      if (j.mapping) {
+        Object.keys(j.mapping).forEach(function (id) {
+          if (!GAPS[id]) return
+          var m = j.mapping[id] || {}
+          if (m.reason) GAPS[id].reason = m.reason
+          if (m.suffix) GAPS[id].kind = m.suffix
+        })
+      }
+      REASONS_FILE_STATE = 'loaded'
+    }).catch(function () { REASONS_FILE_STATE = 'unavailable' })
+  }
+
   function loadBlocks () {
     if (blocksDoc) { computeBanner(); return }
     fetch('/vendor/empty-state-blocks.json', { cache: 'no-store' }).then(function (r) {
@@ -206,8 +228,8 @@
     attach(); fill()
     var slot = document.querySelector('[data-gap-banner]')
     if (slot) {
-      loadBlocks()
-      setInterval(function () { loadBlocks(); computeBanner() }, 400)
+      loadBlocks(); loadReasons()
+      setInterval(function () { loadBlocks(); loadReasons(); computeBanner() }, 400)
     }
     // 后渲染的占位（页面 JS 二次渲染会把 data-gap 节点冲掉）持续补渲染，避免归因丢失
     setInterval(function () { fill() }, 400)
@@ -219,7 +241,9 @@
     html: auto, a: a, b: b, c: c, auto: auto, fill: fill,
     reason: reason, kind: kind, grade: grade, attach: attach, boot: boot,
     blocks: computeBanner, bannerState: function () { return bannerState },
-    REASONS: REASONS, GAPS: GAPS
+    REASONS: REASONS, GAPS: GAPS,
+    reasonsFileState: function () { return REASONS_FILE_STATE },
+    loadReasons: loadReasons
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
   else boot()
