@@ -429,10 +429,14 @@ try {
     }
     if (want('E7')) {
       const shortOnes = nodes.filter((n) => !WHITELIST_RE.test(n.text))
+      // 取样集合：有短形才展开并复采；无短形则直接用首采集合（保证 E7.0/3/4/5 每页都判，不因无短形而静默少四条）
+      let after = nodes
       if (shortOnes.length) {
         await evaluate("(function(){Array.prototype.slice.call(document.querySelectorAll('button.bd-unavailable')).forEach(function(b){if(b.getAttribute('aria-expanded')===String.fromCharCode(102,97,108,115,101))b.click()});return true})()")
         await sleep(250)
-        const after = JSON.parse(String(await evaluate(COLLECT)))
+        after = JSON.parse(String(await evaluate(COLLECT)))
+      }
+      {
         // 短形判定按「展开前后可见文本是否含白名单原因词」区分（同一 D 编号可能出现多次，不能只按 id 匹配）
         const isShort = (n) => !WHITELIST_RE.test(n.text) && n.box[0] > 0 && n.box[1] > 0
         // 可见性自证：零尺寸节点必须在隐藏祖先里（否则是「渲染了但看不见」，同样算红）
@@ -448,8 +452,6 @@ try {
         check('E7.4 ' + p.page + ' 行内<=8cp 详情<=48cp 禁 ellipsis/clamp', badLen.length === 0, 'bad=' + badLen.length + (badLen[0] ? ' 首例=' + JSON.stringify({ t: badLen[0].text, inline: cpLen(badLen[0].text) + 'cp', d: cpLen(badLen[0].detail), o: badLen[0].overflow, c: badLen[0].clamp }) : ''))
         const badBox = after.filter((n) => isShort(n) && (n.box[0] < 24 || n.box[1] < 24))
         check('E7.5 ' + p.page + ' 命中区>=24x24', badBox.length === 0, 'bad=' + badBox.length + (badBox[0] ? ' 首例=' + JSON.stringify(badBox[0].box) : ''))
-      } else {
-        check('E7.2 ' + p.page + ' 短形可展开且详情可见', true, 'short=0（全部含白名单词，E7.1 免控件）')
       }
       // v1.4 ②：E7.1 输入限缩为「该节点自身可见文本」，不得借同块相邻文本（COLLECT 取的是节点自身 innerText，邻块蹭词不算）
       const visible = nodes.filter((n) => WHITELIST_RE.test(n.text))
