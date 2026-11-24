@@ -49,7 +49,13 @@ const argv = guardArgs({
 const GRADE = { D1: 'A', D2: 'B', D3: 'A', D4: 'B', D5: 'A', D6: 'B', D7: 'B', D8: 'A', D9: 'B', D10: 'B', D11: 'A' }
 const ID_RE = /^D(?:[1-9]|1[01])$/
 
-const val = (flag) => { const i = argv.indexOf(flag); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null }
+// 支持 --flag value 与 --flag=value 两种写法（C17 门禁要求 = 形式必须解析）
+const val = (flag) => {
+  const i = argv.indexOf(flag)
+  if (i >= 0 && i + 1 < argv.length) return argv[i + 1]
+  const eq = argv.find((a) => a.startsWith(flag + '='))
+  return eq ? eq.slice(flag.length + 1) : null
+}
 const repoArg = val('--repo') || ''
 const repo = resolve(repoArg || '.')
 const onlyRaw = val('--only') || ''
@@ -383,7 +389,7 @@ try {
       const markOf = (t) => { const head = String(t || '').split(' · ')[0]; if (head.indexOf('未接入') >= 0) return '未接入'; if (head.indexOf('未采集') >= 0) return '未采集'; return '' }
       // 标记词期望 = reasons.json mapping[<D>].suffix（D1/D11=未接入，D2–D10=未采集）
       const badE21 = nodes.filter((n) => markOf(n.text) !== (REASON_MAP[n.id] ? REASON_MAP[n.id].suffix : '未采集'))
-      check('E2.1 ' + p.page + ' D1 标记词=未接入，其余=未采集', badE21.length === 0, 'bad=' + badE21.length + (badE21[0] ? ' 首例=' + badE21[0].id + ' mark=' + markOf(badE21[0].text) : ''))
+      check('E2.1 ' + p.page + ' 标记词按 reasons.json 的 suffix 逐 D 判定（D1/D11=未接入，D2–D10=未采集）', badE21.length === 0, 'bad=' + badE21.length + (badE21[0] ? ' 首例=' + badE21[0].id + ' mark=' + markOf(badE21[0].text) : ''))
       const badE22 = nodes.filter((n) => markOf(n.text) === '未采集' && /未接入/.test(String(n.text || '').split(' · ')[0]))
       check('E2.2 ' + p.page + ' 两词不同句（标记词与详情行不混用）', badE22.length === 0, 'bad=' + badE22.length)
     }
