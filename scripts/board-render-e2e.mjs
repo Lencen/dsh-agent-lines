@@ -61,7 +61,8 @@ const userData = join(dir, 'chrome-profile')
 const chromeProc = spawn(chrome, ['--headless=new','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--hide-scrollbars','--window-size=1440,1000','--remote-debugging-port=' + String(port),'--user-data-dir=' + userData, 'about:blank'], { stdio: 'ignore' })
 let ws
 const failures = []
-const check = (name, pass, detail = '') => { if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+let checks = 0
+const check = (name, pass, detail = '') => { checks += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 try {
   let version = null
   for (let i = 0; i < 80; i++) {
@@ -324,5 +325,5 @@ try {
   if (!cleaned) console.warn('BOARD_E2E: temp dir left for inspection: ' + dir)
 }
 console.log('')
-console.log(failures.length === 0 ? 'BOARD_E2E: PASS' : 'BOARD_E2E: FAIL (' + failures.length + ')')
+console.log(failures.length === 0 ? 'BOARD_E2E: PASS (' + checks + ' checks)' : 'BOARD_E2E: FAIL (' + failures.length + '/' + checks + ')')
 process.exit(failures.length === 0 ? 0 : 1)

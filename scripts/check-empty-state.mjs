@@ -24,7 +24,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--file <path>'],
   description: '空态判据 E1/E2/E4/E7（0.14.3 契约 CRITERIA-0.14.3 v1.1，md5 eadd1680）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -38,7 +38,9 @@ const argv = guardArgs({
     '--selftest': '只跑 E1.2 切段解析自测',
     '--viewport': '视口宽度，默认 1440（触屏用 390）',
     '--touch': '启用 touch 模拟',
-    '--json': '输出机器可读汇总'
+    '--json': '输出机器可读汇总',
+    '--inject': '故障注入：live503（只给 E5 用，模拟 /api/live 读取失败）',
+    '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）'
   }
 })
 
@@ -54,6 +56,20 @@ const onlyRaw = val('--only') || ''
 const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
 const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
 const viewport = Number(val('--viewport') || 1440)
+const injectArg = String(val('--inject') || '')
+if (injectArg && injectArg !== 'live503') { console.log('FAIL 未知注入名：' + injectArg + '（只支持 live503）'); process.exit(3) }
+const fileArg = val('--file')
+if (fileArg) {
+  const absFile = resolve(fileArg)
+  if (!existsSync(absFile)) { console.log('FAIL --file 指向的文件不存在：' + absFile); process.exit(3) }
+  if (!/\.html?$/i.test(absFile)) { console.log('FAIL --file 只支持 HTML；收到非 HTML 目标：' + absFile); process.exit(2) }
+  const src = readFileSync(absFile, 'utf8')
+  const hits = (src.match(/暂无数据|敬请期待|数据同步中/g) || []).length
+  console.log('FILE_CHECK ' + absFile + '  bytes=' + Buffer.byteLength(src) + '  禁用词=' + hits)
+  if (hits > 0) { console.log('EMPTY_STATE: FAIL (1/1)'); process.exit(1) }
+  console.log('EMPTY_STATE: PASS (1 checks)  judged=1  skipped=0  total=1')
+  process.exit(0)
+}
 
 // 判据 v1.5 §13/§14：词表与 D1–D11 映射的唯一事实源是 criteria/empty-state-reasons.json（脚本里不维护第二份）
 const REASONS_FILE = join(repo, 'criteria/empty-state-reasons.json')
@@ -162,7 +178,7 @@ store.send({ agentId: 'agent-deepseek', fromLine: 'manager', to: 'writer', text:
 store.close()
 writeFileSync(join(dir, 'team-board.json'), JSON.stringify({ schemaVersion: 1, protocolVersion: '0.4', available: true, manager: { line: 'manager', sessionId: 'sess-manager', role: 'lead' }, generatedAt: Date.now(), tasks: [], members: [] }))
 
-const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true })
+const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true, injectLive503: injectArg === 'live503' })
 // CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
 // 等待上限 WAIT_TIMEOUT，超时直接失败而不是随机端口硬撞
 const WAIT_TIMEOUT = 20000
@@ -482,9 +498,22 @@ try {
   // E3 已接线（P2）：逐页 banner 校验在页面循环内完成；此处仅打印分母口径便于对账
   console.log('E3 分母（块清单 md5=' + BLOCKS_MD5 + '）：' + ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?')).join(' / '))
   // 未接线判据必须逐条 SKIP 并写明批次（Lead 硬条件：不许静默 PASS，否则「19 条」会被读成「已验证 19 条」）
-  if (want('E5')) {
-    skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未接线（P4 批次）')
-    skip('E5.2 出错区块含失败原因 ≥6 字', '未接线（P4 批次）；workitem 失败态尚未实现。覆盖范围：board2 页（overview/tasks/workitem/member）；legacy 冻结壳不在范围内，见 docs/KNOWN_ISSUES.md「legacy 壳读取失败仍显示旧文案」（Lead 2026-11-25T03:19 裁定：不解冻 legacy）')
+  // E5（P4 接线）：读取失败必须走 .bd-error-banner，且横幅里要有可读原因（≥6 码点）。
+  // 注入方式：--inject=live503（服务端把 /api/live 固定回 503），未注入时记 SKIP 并写明所需参数（不许静默 PASS）
+  const E5PROBE = "(function(){var els=Array.prototype.slice.call(document.querySelectorAll('.bd-error-banner'));var vis=els.filter(function(el){if(!el.getClientRects().length)return false;var cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden'});return JSON.stringify({total:els.length,visible:vis.length,text:vis.length?(vis[0].textContent||'').replace(/\\s+/g,' ').trim():''})})()"
+  if (want('E5') && injectArg !== 'live503') {
+    skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未注入故障：加 --inject=live503 可实跑；覆盖范围=board2 页（overview/tasks/workitem/member），legacy 冻结壳不在范围（见 docs/KNOWN_ISSUES.md「legacy 壳读取失败仍显示旧文案」）')
+    skip('E5.2 出错区块含失败原因 ≥6 字', '同上：需 --inject=live503；覆盖范围=board2 页')
+  } else if (want('E5')) {
+    for (const p of pages) {
+      await send('Page.navigate', { url: url + p.path })
+      await waitFor('document.readyState === "complete" && !!document.body', 40, 250)
+      await sleep(1200)
+      const e5 = JSON.parse(String(await evaluate(E5PROBE)))
+      const cpLen = Array.from(String(e5.text || '').split(' ').join('')).length
+      check('E5.1 ' + p.page + ' 读取失败走 .bd-error-banner', e5.visible > 0, 'visible=' + e5.visible + '/' + e5.total)
+      check('E5.2 ' + p.page + ' 出错区块含失败原因 ≥6 字', cpLen >= 6 && /读取失败|不可用|无法读取|失败/.test(String(e5.text || '')), 'reason=' + JSON.stringify(String(e5.text || '').slice(0, 40)) + ' cp=' + cpLen + ' 范围=board2')
+    }
   }
   // E6 已接线（P3）：逐页校验在页面循环内完成（E6.1 无源块须现未采集；E6.2 有源计数块真 0 显示 0）
 

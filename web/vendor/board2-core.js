@@ -41,6 +41,10 @@
   // S3-S7 会实现以下渲染；S2 仅渲染壳层占位（保持「未采集/示例」口径）
   var DEFAULT_WF = ['设定', '拆解', '排期', '执行', '审阅', '验收', '交付']
   function degradeAll(reason) {
+    // 判据 E5.1/E5.2：读取失败必须有可见 .bd-error-banner 且含可读原因（≥6 码点），不能只把 KPI 写成 D8
+    var pageMsg = '读取失败：' + reason + '（/api/live 不可用，读取不到不等于没有数据；空态另按 D 编号标注）'
+    var box = document.getElementById('bd-error')
+    if (box) { box.hidden = false; box.innerHTML = '<p class="bd-error-banner">' + esc(pageMsg) + '</p>' }
     var map = {}
     Object.keys(map).forEach(function (id) {
       var el = document.getElementById(id)

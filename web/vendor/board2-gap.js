@@ -218,6 +218,33 @@
     }).catch(function () { REASONS_FILE_STATE = 'unavailable' })
   }
 
+  // 判据 E5.1/E5.2：/api/live 读取失败时必须有可见 .bd-error-banner，且含可读原因（≥6 码点）。
+  // 四页共用本模块，故在此统一兜底注入（页面各自的失败分支保留，互不冲突）
+  var LIVE_ERR_ID = 'bd-live-error'
+  function ensureLiveError (msg) {
+    var el = document.getElementById(LIVE_ERR_ID)
+    if (!el) {
+      el = document.createElement('p')
+      el.id = LIVE_ERR_ID
+      el.className = 'bd-error-banner'
+      el.setAttribute('role', 'alert')
+      var anchor = document.querySelector('[data-gap-banner]') || document.querySelector('main') || document.body
+      if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor)
+      else if (document.body) document.body.insertBefore(el, document.body.firstChild)
+    }
+    el.textContent = msg
+  }
+  function probeLive () {
+    fetch('/api/live', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('live ' + r.status)
+      return r.json()
+    }).then(function (j) {
+      if (!j || j.available === false) ensureLiveError('读取失败：/api/live 不可用（读取不到不等于没有数据）')
+    }).catch(function (e) {
+      ensureLiveError('读取失败：/api/live 读取失败（' + (e && e.message ? e.message : 'unknown') + '；读取不到不等于没有数据）')
+    })
+  }
+
   function loadBlocks () {
     if (blocksDoc) { computeBanner(); return }
     fetch('/vendor/empty-state-blocks.json', { cache: 'no-store' }).then(function (r) {
@@ -228,7 +255,7 @@
     attach(); fill()
     var slot = document.querySelector('[data-gap-banner]')
     if (slot) {
-      loadBlocks(); loadReasons()
+      loadBlocks(); loadReasons(); probeLive()
       setInterval(function () { loadBlocks(); loadReasons(); computeBanner() }, 400)
     }
     // 后渲染的占位（页面 JS 二次渲染会把 data-gap 节点冲掉）持续补渲染，避免归因丢失
