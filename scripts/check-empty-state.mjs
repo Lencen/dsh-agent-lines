@@ -180,8 +180,22 @@ async function acquireLock (timeoutMs) {
   }
 }
 const releaseLock = await acquireLock(WAIT_TIMEOUT)
-const port = 9400 + Math.floor(Math.random() * 400)
-const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=' + viewport + ',1000', '--remote-debugging-port=' + String(port), '--user-data-dir=' + join(dir, 'chrome-profile'), 'about:blank'], { stdio: 'ignore' })
+// CDP 端口独占（Lead 2026-11-25T03:21）：用 --remote-debugging-port=0 让 Chrome 自选空闲端口，
+// 再从 <user-data-dir>/DevToolsActivePort 第一行读实际端口；避免 9400+random 撞号与崩溃残留占用
+const chromeProfile = join(dir, 'chrome-profile')
+const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=' + viewport + ',1000', '--remote-debugging-port=0', '--user-data-dir=' + chromeProfile, 'about:blank'], { stdio: 'ignore' })
+const port = await (async () => {
+  const active = join(chromeProfile, 'DevToolsActivePort')
+  const started = Date.now()
+  while (Date.now() - started < WAIT_TIMEOUT) {
+    try {
+      const line = readFileSync(active, 'utf8').split('\n')[0].trim()
+      if (/^\d+$/.test(line)) return Number(line)
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  throw new Error('CDP_PORT_TIMEOUT: 读不到 ' + active)
+})()
 
 const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||''})})()"
 const failures = []
@@ -279,7 +293,9 @@ try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const u = attempt === 0 ? path : path + (path.includes('?') ? '&' : '?') + '__retry=' + attempt + '&t=' + Date.now()
       await send('Page.navigate', { url: url + u })
-      await waitFor('document.readyState === "complete" && !!document.querySelector(".bd-unavailable")', 80, 250)
+      // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
+      // 改为 readyState=complete + body 有子节点 + 页面锚点存在；缺口节点另由 0 节点重试（__retry）处理
+      await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view")', 80, 250)
       await sleep(600)
       const nodes = JSON.parse(String(await evaluate(COLLECT)))
       if (nodes.length) return nodes
