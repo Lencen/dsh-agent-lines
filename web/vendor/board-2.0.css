@@ -1454,6 +1454,13 @@ body.bd-member-open { overflow: hidden; }
   .bd-view[data-view="tasks"] .bd-tasks-summary { margin: 0 0 var(--bd-sp-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bd-view[data-view="tasks"] .bd-task-card.bd-tasks-group { padding: var(--bd-sp-2) var(--bd-sp-3); }
   .bd-view[data-view="tasks"] .bd-tasks-group .bd-tasks-gmeta { margin-top: 0; }
+
+/* 0.14.3 P2（E3）：页内 banner「本页 N 块中 M 块未采集（D…）· 展开详情」。
+   分母来自 /vendor/empty-state-blocks.json（仓内 criteria/，所有者=QA）；分子单位=块，不按节点数。 */
+.bd-gap-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bd-sp-1); margin: 0 0 var(--bd-sp-2); padding: var(--bd-sp-1) var(--bd-sp-2); background: var(--bd-surface-2); border: 1px solid var(--bd-border); border-radius: var(--bd-radius-sm, 6px); color: var(--bd-text-muted); font-size: var(--bd-fs-xs); line-height: var(--bd-lh-xs); }
+.bd-gap-banner-more { min-height: 24px; min-width: 24px; padding: 0 var(--bd-sp-1); font: inherit; color: var(--bd-accent, #3f5d8c); background: none; border: 1px solid currentColor; border-radius: var(--bd-radius-sm, 6px); cursor: pointer; }
+.bd-gap-banner-more:focus-visible { outline: 2px solid var(--bd-accent, #3f5d8c); outline-offset: 2px; }
+.bd-gap-banner .bd-gap-detail { flex-basis: 100%; }
   /* footer 版本串不允许撑出横向滚动（OV-2 无横向溢出） */
   .bd-footer { flex-wrap: wrap; }
   .bd-footer .bd-version, #bd-version-footer { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }

@@ -166,6 +166,7 @@ const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '1
 const port = 9400 + Math.floor(Math.random() * 400)
 const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=' + viewport + ',1000', '--remote-debugging-port=' + String(port), '--user-data-dir=' + join(dir, 'chrome-profile'), 'about:blank'], { stdio: 'ignore' })
 
+const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null});return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total')})})()"
 const failures = []
 const skips = []
 let checks = 0
@@ -214,6 +215,7 @@ const BARE = [
   "    var p = w.currentNode.parentElement",
   "    if (!p) continue",
   "    if (p.closest('.bd-unavailable') || p.closest('.bd-gap-detail')) continue",
+  "    if (p.closest('[data-gap-banner]')) continue",
   "    if (p.closest('[hidden]')) continue",
   "    var st = getComputedStyle(p)",
   "    if (st.display === 'none' || st.visibility === 'hidden') continue",
@@ -382,6 +384,17 @@ try {
       const visible = nodes.filter((n) => WHITELIST_RE.test(n.text))
       check('E7.1 ' + p.page + ' 原因可见（含白名单词）', visible.length + shortOnes.length === nodes.length, 'visible=' + visible.length + ' short=' + shortOnes.length)
     }
+    if (want('E3')) {
+      // E3（P2 已接线）：页内 banner。分母=块清单该页块数，分子=块数（非节点数）
+      const list = Array.isArray(BLOCKS_DOC[p.page]) ? BLOCKS_DOC[p.page] : []
+      const total = list.length
+      const absent = list.filter((b) => b.source === 'absent').length
+      const b = JSON.parse(String(await evaluate(BANNER)))
+      const m = /本页\s*(\d+)\s*块中\s*(\d+)\s*块未采集/.exec(b.text || '')
+      check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
+      check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
+      check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : Number(b.count) >= 1, 'blocks=' + total + ' unavailable=' + b.count + ' absent=' + absent + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
+    }
   }
   if (want('E7')) check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
 
@@ -399,16 +412,9 @@ try {
     check('E4 源码禁用词零命中', hits.length === 0, hits.join(','))
   }
 
-  if (want('E3')) {
-    const perPage = ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?')).join(' / ')
-    console.log('E3 分母（P2 用）：' + perPage + '；块清单 md5=' + BLOCKS_MD5)
-  }
+  // E3 已接线（P2）：逐页 banner 校验在页面循环内完成；此处仅打印分母口径便于对账
+  console.log('E3 分母（块清单 md5=' + BLOCKS_MD5 + '）：' + ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?')).join(' / '))
   // 未接线判据必须逐条 SKIP 并写明批次（Lead 硬条件：不许静默 PASS，否则「19 条」会被读成「已验证 19 条」）
-  if (want('E3')) {
-    skip('E3.1 页内总述「本页 N 块中 M 块未采集」', '未接线（P2 批次）')
-    skip('E3.2 data-unavailable-count 等于块清单 source=absent 块数', '未接线（P2 批次）；分母来源 criteria/empty-state-blocks.json md5=' + BLOCKS_MD5)
-    skip('E3.3 块数与实际渲染一致（空集不假绿，§16）', '未接线（P2 批次）')
-  }
   if (want('E5')) {
     skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未接线（P4 批次）')
     skip('E5.2 出错区块含失败原因 ≥6 字', '未接线（P4 批次）；workitem 失败态尚未实现，P1 不宣称达成')

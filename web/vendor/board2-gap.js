@@ -117,10 +117,84 @@
       if (node) { if (open) node.setAttribute('hidden', ''); else node.removeAttribute('hidden') }
     })
   }
-  function boot () { attach(); fill() }
+  // ---- P2（E3）：页内 banner「本页 N 块中 M 块未采集」 ----
+  // 分母 N = criteria/empty-state-blocks.json 该页块数（由 /vendor/empty-state-blocks.json 提供，不在页面写死）；
+  // 分子 M = source=absent 且该块 DOM 区域实际含 .bd-unavailable 的块数（单位=块，禁用节点数）。
+  var BLOCK_MAP = {
+    overview: {
+      'ov-goal': '#bd-ov-goal', 'ov-plan': '#bd-ov-plan', 'ov-workflow': '#bd-ov-workflow', 'ov-l15': '#bd-ov-l15',
+      'ov-lines-count': '#bd-ov-runtime', 'ov-kpi-agents': '#bd-ov-runtime', 'ov-cost': '#bd-ov-cost-body', 'ov-version': '#bd-version'
+    },
+    tasks: {
+      'tasks-kpi': '.bd-tasks-kpi', 'tasks-wi-select': '#bd-tasks-view', 'tasks-list': '#bd-tasks-view',
+      'tasks-history': '#bd-tasks-view', 'tasks-recent': '#bd-tasks-view', 'tasks-count': '#bd-tasks-view', 'tasks-banner': '#bd-tasks-view'
+    },
+    workitem: {
+      'wi-head': '#bd-wi-sec-header', 'wi-metrics': '#bd-wi-sec-metrics', 'wi-gantt': '#bd-wi-sec-gantt',
+      'wi-table': '#bd-wi-page-tablewrap', 'wi-evidence': '#bd-wi-sec-evidence', 'wi-status': '#bd-wi-page-tablewrap',
+      'wi-priority': '#bd-wi-page-tablewrap', 'wi-approval': '#bd-wi-page-tablewrap'
+    },
+    member: {
+      'member-head': '.bd-member-head', 'member-charter': '.bd-member-charter', 'member-worktime': '.bd-member-cards',
+      'member-completion': '.bd-member-cards', 'member-handoff': '.bd-member-head', 'member-avatar': '.bd-member-head',
+      'member-tasks': '.bd-member-cards', 'member-tokens': '.bd-member-cards'
+    }
+  }
+  var blocksDoc = null
+  var bannerState = { total: 0, count: 0, ids: [], absent: 0 }
+  function blocksPage () {
+    // 以 DOM 特征判定页面：导航过程中 location 可能还是 about:blank，只靠 pathname 会串页
+    if (document.getElementById('bd-wi-page')) return 'workitem'
+    if (document.getElementById('bd-member-page')) return 'member'
+    if (document.getElementById('bd-ov-goal')) {
+      var v = document.querySelector('.bd-view[data-view="tasks"]')
+      var ov = document.getElementById('bd-view-overview')
+      if (v && ov && v.hasAttribute('hidden') === false && ov.hasAttribute('hidden')) return 'tasks'
+      return 'overview'
+    }
+    return 'tasks'
+  }
+  function computeBanner () {
+    var page = blocksPage()
+    var list = blocksDoc && blocksDoc[page]
+    var slot = document.querySelector('[data-gap-banner]')
+    if (!list || !slot) return bannerState
+    var map = BLOCK_MAP[page] || {}
+    var absent = list.filter(function (b) { return b.source === 'absent' })
+    var un = absent.filter(function (b) {
+      var sel = map[b.id]
+      var el = sel ? document.querySelector(sel) : null
+      return !!(el && el.querySelector('.bd-unavailable'))
+    })
+    bannerState = { total: list.length, count: un.length, ids: un.map(function (b) { return b.id }), absent: absent.length }
+    var d = un.map(function (b) { return b.id }).join('/')
+    slot.setAttribute('data-unavailable-count', String(un.length))
+    slot.setAttribute('data-unavailable-total', String(list.length))
+    slot.setAttribute('data-unavailable-absent', String(absent.length))
+    slot.innerHTML = '本页 ' + list.length + ' 块中 ' + un.length + ' 块未采集' + (d ? '（' + d + '）' : '') +
+      ' · <button type="button" class="bd-gap-banner-more" aria-expanded="false" aria-controls="bd-gap-banner-detail">展开详情</button>' +
+      '<span class="bd-gap-detail" id="bd-gap-banner-detail" hidden>' + REASONS.join(' / ') + '</span>'
+    return bannerState
+  }
+  function loadBlocks () {
+    if (blocksDoc) { computeBanner(); return }
+    fetch('/vendor/empty-state-blocks.json', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null
+    }).then(function (j) { blocksDoc = j; computeBanner() }).catch(function () {})
+  }
+  function boot () {
+    attach(); fill()
+    var slot = document.querySelector('[data-gap-banner]')
+    if (slot) {
+      loadBlocks()
+      setInterval(function () { loadBlocks(); computeBanner() }, 400)
+      document.addEventListener('click', function () { setTimeout(function () { loadBlocks(); computeBanner() }, 60) }, true)
+    }
+  }
   window.BD2Gap = {
     html: auto, a: a, b: b, c: c, auto: auto, fill: fill,
     reason: reason, kind: kind, grade: grade, attach: attach, boot: boot,
+    blocks: computeBanner, bannerState: function () { return bannerState },
     REASONS: REASONS, GAPS: GAPS
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
