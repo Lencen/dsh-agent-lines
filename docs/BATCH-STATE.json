@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "owner": "lead",
-  "updatedAt": "2026-11-25T04:39+08:00",
-  "note": "批次闸门事实源（Lead 维护）。dev 的 npm test 启动时读取本文件；触及 blocked 批次必须 FAIL BATCH GATE 并停止。",
+  "updatedAt": "2026-11-25T04:48+08:00",
+  "note": "批次闸门事实源（Lead 维护）。dev 的 npm test 启动时读取本文件；触及 blocked 批次必须 FAIL BATCH GATE 并停止。0.14.3 四批已全部 closed。",
   "batches": {
     "P1": {
       "state": "closed",
@@ -32,13 +32,13 @@
       ]
     },
     "P4": {
-      "state": "open",
-      "openedAt": "2026-11-25T04:39+08:00",
-      "scope": [
-        "E5.1/E5.2 --inject=live503",
-        "gate --file 三态",
-        "e2e BOARD_E2E 计数",
-        "D11 入 KNOWN_ISSUES"
+      "state": "closed",
+      "closedAt": "2026-11-25T04:48+08:00",
+      "evidence": [
+        "Lead 现跑 --repo /tmp/p2-6cfd104 --only E5 --inject live503 -> EMPTY_STATE: PASS (10 checks)",
+        "Lead 现跑 --file 三态: web/board.html rc=0 ｜ 不存在 rc=3 ｜ package.json rc=2",
+        "Lead 现跑 npm run test:board-e2e -- --require-chrome -> BOARD_E2E: PASS (98 checks) rc=0",
+        "docs/KNOWN_ISSUES.md:126 与 .en.md:126 各一行 D11（判据 E2.1 / E3.3）"
       ]
     }
   },
