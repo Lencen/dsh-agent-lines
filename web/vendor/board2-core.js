@@ -236,7 +236,7 @@
     if (banners) {
       var bh = ''
       if (!data || data.available !== true) bh += '<p class="bd-error-banner">读取失败：/api/live 不可用，显示的是上次快照或空数据。</p>'
-      bh += '<p class="bd-info-banner">' + (demo ? '示例数据（非真实）：仅用于原型对齐截图复现，默认视图不显示。' : 'L1.5 大任务未接入（workItems 契约未实现 · KNOWN_ISSUES D1）；本区仅显示可派生数据。') + '</p>'
+      bh += '<p class="bd-demo-note">' + (demo ? '示例数据（非真实）：仅用于原型对齐截图复现，默认视图不显示。' : 'L1.5 大任务未接入（workItems 契约未实现 · KNOWN_ISSUES D1）；本区仅显示可派生数据。') + '</p>'
       banners.innerHTML = bh
     }
     if (srcEl) srcEl.textContent = ['数据时刻 ' + fmtDateTime(data && data.generatedAt), '任务数（distinct taskRef）与消息数分列不混用', '官方 L3 ' + window.BD2Gap.reason('D5'), '按线参与任务数之和可大于任务总数（任务可跨线）', '只读 · 无发消息/审批/交接控件'].join(' · ')
@@ -751,7 +751,7 @@
       if (document.body && document.body.firstChild) document.body.insertBefore(banner, document.body.firstChild)
       else if (document.body) document.body.appendChild(banner)
     }
-    banner.className = 'bd-info-banner bd-demo-banner'
+    banner.className = 'bd-demo-note bd-demo-banner'
     banner.hidden = !demo
     var badge = document.getElementById('bd-ov-l15-badge'); if (badge) badge.hidden = !demo
     var sub = document.getElementById('bd-ov-l15-sub')

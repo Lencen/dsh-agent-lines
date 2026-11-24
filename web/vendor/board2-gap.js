@@ -194,6 +194,18 @@
     slot.setAttribute('data-unavailable-total', String(list.length))
     slot.setAttribute('data-unavailable-absent', String(absent.length))
     slot.setAttribute('data-unavailable-missing', missing.join(','))
+    // 阈值决策（SPEC :130，Lead 03:42）：M>=3 或 M/N>=50% 才显示；M=0 或 N=0 一律不显示（N=0 由判据记黄）
+    var N = list.length
+    var M = un.length
+    var ratio = N > 0 ? M / N : 0
+    var thr3 = M >= 3
+    var thr50 = N > 0 && ratio >= 0.5
+    var show = thr3 || thr50
+    slot.setAttribute('data-gap-ratio', ratio.toFixed(2))
+    slot.setAttribute('data-gap-threshold3', String(thr3))
+    slot.setAttribute('data-gap-threshold50', String(thr50))
+    slot.setAttribute('data-gap-show', String(show))
+    slot.hidden = !show
     slot.innerHTML = '本页 ' + list.length + ' 块中 ' + un.length + ' 块未采集' + (d ? '（' + d + '）' : '') +
       ' · <button type="button" class="bd-gap-banner-more" aria-expanded="false" aria-controls="bd-gap-banner-detail">展开详情</button>' +
       '<span class="bd-gap-detail" id="bd-gap-banner-detail" hidden>' + REASONS.join(' / ') + '</span>'

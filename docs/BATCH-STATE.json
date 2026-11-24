@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "owner": "lead",
+  "updatedAt": "2026-11-25T04:46+08:00",
+  "note": "批次闸门事实源（Lead 维护）。dev 的 npm test 启动时读取本文件；若当前提交触及 blocked 批次，必须 FAIL BATCH GATE 并停止。",
+  "batches": {
+    "P1": {
+      "state": "closed",
+      "closedAt": "2026-11-25T03:05+08:00"
+    },
+    "P2": {
+      "state": "open",
+      "blocked_by": [
+        "carrier-class",
+        "threshold-show",
+        "wi-gantt-task1-node",
+        "member-head-nesting",
+        "E3.0b-visible-only"
+      ]
+    },
+    "P3": {
+      "state": "submitted_unverified",
+      "commits": [
+        "863344a",
+        "7eda509"
+      ]
+    },
+    "P4": {
+      "state": "blocked",
+      "reason": "P2 未关闭"
+    }
+  },
+  "blocked": [
+    "P4"
+  ],
+  "p2_close_conditions": [
+    "QA 门禁：E3.2 carrier 四页全部 bd-info-banner（carrierOk=true）",
+    "QA 门禁：E3.5 四页 show 决策正确（ov/tasks 不可见，wi/member 可见）",
+    "UIUX --strict-map（WIID=wi-demo-1）：attributed=13/13、byAttr=13、byLabel=0",
+    "dev 门禁：E3.0b 只数可见且按最近 data-block 祖先归因，hidden 计入=0"
+  ]
+}

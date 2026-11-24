@@ -425,6 +425,14 @@ span.bd-unavailable { white-space: normal; overflow-wrap: anywhere; text-overflo
   border-radius: var(--bd-radius-sm); padding: var(--bd-sp-2) var(--bd-sp-3); margin-bottom: var(--bd-sp-3);
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--bd-sp-2); font-size: var(--bd-fs-sm);
 }
+/* Lead 03:42 裁定：banner 载体同时带 .bd-gap-banner 与 .bd-info-banner；hidden 必须真正不占位 */
+.bd-gap-banner[hidden] { display: none; }
+/* 旧 demo / L1.5 提示改用 .bd-demo-note，不再占用 .bd-info-banner */
+.bd-demo-note {
+  border: 1px dashed var(--bd-border-strong); background: var(--bd-surface-2); color: var(--bd-text-muted);
+  border-radius: var(--bd-radius-sm); padding: var(--bd-sp-2) var(--bd-sp-3); margin-bottom: var(--bd-sp-3);
+  font-size: var(--bd-fs-sm); line-height: var(--bd-lh-sm);
+}
 .bd-info-banner {
   border: 1px solid var(--bd-border-strong); background: var(--bd-surface-2); color: var(--bd-text-muted);
   border-radius: var(--bd-radius-sm); padding: var(--bd-sp-2) var(--bd-sp-3); margin-bottom: var(--bd-sp-3);

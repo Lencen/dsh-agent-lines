@@ -213,7 +213,7 @@ const port = await (async () => {
   throw new Error('CDP_PORT_TIMEOUT: 读不到 ' + active)
 })()
 
-const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||''})})()"
+const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});var vis=s.getClientRects().length>0&&getComputedStyle(s).display!=='none'&&getComputedStyle(s).visibility!=='hidden';return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||'',show:s.getAttribute('data-gap-show'),ratio:s.getAttribute('data-gap-ratio'),thr3:s.getAttribute('data-gap-threshold3'),thr50:s.getAttribute('data-gap-threshold50'),hidden:!!s.hidden,visible:!!vis})})()"
 const failures = []
 const skips = []
 let checks = 0
@@ -440,7 +440,11 @@ try {
       const absent = list.filter((b) => b.source === 'absent').length
       // banner 由轮询重算，首测可能落在一次重渲染中间 -> missing 非空时等一轮再取一次（与 0 节点重试同策略）
       let b = JSON.parse(String(await evaluate(BANNER)))
-      if (b && b.missing) { await sleep(800); b = JSON.parse(String(await evaluate(BANNER))) }
+      // 归因是「页面重渲染交叉」的时序敏感项：missing 非空时最多再等 3 轮（每轮 700ms）再定论
+      for (let attempt = 0; attempt < 3 && b && b.missing; attempt++) {
+        await sleep(700)
+        b = JSON.parse(String(await evaluate(BANNER)))
+      }
       const m = /本页\s*(\d+)\s*块中\s*(\d+)\s*块未采集/.exec(b.text || '')
       // E3.0（Lead P2 第 6 件）：块清单里每个块 id 都必须在页面上有 data-block 容器，缺一即红（不许靠 label 文本兜底）
       const anchorExpr = "(function(ids){return JSON.stringify(ids.filter(function(id){return !document.querySelector('[data-block=\"'+id+'\"]')}))})(" + JSON.stringify((list || []).map((x) => x.id)) + ")"
@@ -455,7 +459,14 @@ try {
         Object.keys(fileKinds).every((k) => !live.kinds || live.kinds[k] === fileKinds[k])
       check('E1.1c ' + p.page + ' 页面词表读文件且与 reasons.json 一致', vocabOk, 'state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
-      check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
+      // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
+      const M = Number(b.count); const N2 = Number(b.total)
+      const ratio = N2 > 0 ? M / N2 : 0
+      const thr3 = M >= 3; const thr50 = N2 > 0 && ratio >= 0.5
+      const wantShow = thr3 || thr50
+      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + ratio.toFixed(2) + ' threshold3=' + thr3 + ' threshold50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
+      check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46) + ' ' + thrDetail)
+      check('E3.4 ' + p.page + ' 阈值决策与可见性一致（M>=3 或 >=50% 才显示）', String(b.show) === String(wantShow) && (b.hidden === !wantShow) && (b.visible === wantShow), thrDetail)
       check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
       // E6（P3 已接线）：E6.1 无源块不得渲染成 0（必须出现「未采集」）；E6.2 有源计数块真 0 必须显示 0（不得写未采集）
       if (want('E6')) {
