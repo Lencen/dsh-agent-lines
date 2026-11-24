@@ -408,6 +408,10 @@ try {
       const absent = list.filter((b) => b.source === 'absent').length
       const b = JSON.parse(String(await evaluate(BANNER)))
       const m = /本页\s*(\d+)\s*块中\s*(\d+)\s*块未采集/.exec(b.text || '')
+      // E3.0（Lead P2 第 6 件）：块清单里每个块 id 都必须在页面上有 data-block 容器，缺一即红（不许靠 label 文本兜底）
+      const anchorExpr = "(function(ids){return JSON.stringify(ids.filter(function(id){return !document.querySelector('[data-block=\"'+id+'\"]')}))})(" + JSON.stringify((list || []).map((x) => x.id)) + ")"
+      const noAnchor = JSON.parse(String(await evaluate(anchorExpr))).map((id) => ({ id: id }))
+      check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
       check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
       check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))

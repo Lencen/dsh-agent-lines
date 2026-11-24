@@ -166,8 +166,9 @@
     var absent = list.filter(function (b) { return b.source === 'absent' })
     // 归因口径：该块选择器命中元素自身或其后代含 .bd-unavailable 即算「已归因」
     var un = absent.filter(function (b) {
-      var sel = map[b.id]
-      var el = sel ? document.querySelector(sel) : null
+      // 主路径：块容器上的 data-block="<块 id>"（Lead P2 第 6 件硬要求，机检可 grep）；
+      // 兜底：老选择器表（仅为未加属性的历史页保命，gate 的 E3.0 会把缺属性的块直接判红）
+      var el = document.querySelector('[data-block="' + b.id + '"]') || (map[b.id] ? document.querySelector(map[b.id]) : null)
       if (!el) return false
       // 口径（Lead 2026-11-25T03:20）：absent 块的分子只数「未采集」类节点；
       // D1/D11 的「未接入」是另一类（实体/审批契约未实现），不得计入 absent 分子
@@ -207,6 +208,10 @@
     if (slot) {
       loadBlocks()
       setInterval(function () { loadBlocks(); computeBanner() }, 400)
+    }
+    // 后渲染的占位（页面 JS 二次渲染会把 data-gap 节点冲掉）持续补渲染，避免归因丢失
+    setInterval(function () { fill() }, 400)
+    if (true) {
       document.addEventListener('click', function () { setTimeout(function () { loadBlocks(); computeBanner() }, 60) }, true)
     }
   }

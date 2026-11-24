@@ -17,7 +17,7 @@
 <a href="#" class="bd-wi-back" data-wi-back="">← 总览</a>
 <nav class="bd-wi-crumb" aria-label="面包屑">总览 / L1.5 大任务 / 0.12.0 发布准备</nav>
 </div>
-<header class="bd-wi-sec bd-wi-sec-header" id="bd-wi-sec-header">
+<header class="bd-wi-sec bd-wi-sec-header" id="bd-wi-sec-header" data-block="wi-head">
 <div class="bd-wi-page-head">
 <h1 class="bd-wi-page-title">0.12.0 发布准备</h1>
 <span class="bd-badge bd-badge-info">进行中</span>
@@ -28,7 +28,7 @@
 <p class="bd-wi-page-meta">owner：该字段未接入· 创建：该字段未接入（无创建时刻）· 更新：该字段未接入（无更新时刻）· workItems 契约未实现（D1）</p>
 <p class="bd-wi-source">来源：用户提出 · 目标 · sourceMessageId：该字段未接入 · 目标归属：目标内（goal-0120）</p>
 </header>
-<section class="bd-wi-sec bd-wi-sec-metrics" id="bd-wi-sec-metrics">
+<section class="bd-wi-sec bd-wi-sec-metrics" id="bd-wi-sec-metrics" data-block="wi-metrics">
 <p class="bd-wi-empty" data-block-note="wi-metrics"><span data-gap="D5" data-gap-label="计数快照"></span></p>
 <div class="bd-wi-metrics">
 <div class="bd-wi-metric">
@@ -128,7 +128,7 @@
 </div>
 </div>
 </section>
-<section class="bd-wi-sec bd-wi-sec-gantt" id="bd-wi-sec-gantt">
+<section class="bd-wi-sec bd-wi-sec-gantt" id="bd-wi-sec-gantt" data-block="wi-gantt">
 <div class="bd-wi-sechead">
 <h2 class="bd-wi-h2">甘特（L1.5 汇总 + L2 + L3）</h2>
 <div class="bd-wi-viewtoggle">
@@ -250,7 +250,10 @@
 <h2 class="bd-wi-h2">拆解看板</h2>
 <span class="bd-wi-secsub">L2 默认折叠，点击展开 L3</span>
 </div>
-<p class="bd-wi-empty" data-block-note="wi-board"><span data-gap="D6" data-gap-label="状态与优先级"></span> <span data-gap="D8" data-gap-label="明细表与列级字段"></span></p>
+<p class="bd-wi-empty" data-block="wi-status"><span data-gap="D6" data-gap-label="状态"></span></p>
+<p class="bd-wi-empty" data-block="wi-priority"><span data-gap="D6" data-gap-label="优先级"></span></p>
+<p class="bd-wi-empty" data-block="wi-approval"><span data-gap="D8" data-gap-label="审批记录"></span></p>
+<p class="bd-wi-empty" data-block="wi-table"><span data-gap="D8" data-gap-label="明细表"></span></p>
 <div class="bd-wi-board">
 <details class="bd-wi-boarditem">
 <summary>
@@ -298,7 +301,7 @@
 </div>
 </div>
 </section>
-<section class="bd-wi-sec bd-wi-sec-evidence" id="bd-wi-sec-evidence">
+<section class="bd-wi-sec bd-wi-sec-evidence" id="bd-wi-sec-evidence" data-block="wi-evidence">
 <div class="bd-wi-sechead">
 <h2 class="bd-wi-h2">时间线与证据</h2>
 <span class="bd-wi-secsub">只读 · 摘要≤120字 · 默认10/最大50/分页</span>

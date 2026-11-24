@@ -15,7 +15,7 @@
   <div class="bd-gap-banner" data-gap-banner data-unavailable-count="0" data-unavailable-total="0" aria-live="polite"></div>
   <span class="bd-readonly" title="只读：不提供发消息/审批/交接控件">● 只读</span>
   <span class="bd-datatime">数据 <span id="bd-data-time" class="num">--:--</span></span>
-  <span class="bd-version" id="bd-version" title="插件版本">版本 --</span>
+  <span class="bd-version" id="bd-version" data-block="ov-version" title="插件版本">版本 --</span>
   <div class="bd-topbar-spacer"></div>
   <div class="bd-toolbar" role="group" aria-label="全局工具栏">
     <button type="button" class="bd-btn" id="bd-refresh">刷新</button>
@@ -55,18 +55,18 @@
     <section class="bd-ov-team-info" aria-labelledby="bd-ov-team-info-h">
       <h2 class="bd-ov-section-title" id="bd-ov-team-info-h">团队信息</h2>
       <div class="bd-ov-toprow" id="bd-ov-toprow">
-        <section class="bd-card bd-ov-block" id="bd-ov-goal" aria-labelledby="bd-ov-goal-h">
+        <section class="bd-card bd-ov-block" data-block="ov-goal" id="bd-ov-goal" aria-labelledby="bd-ov-goal-h">
           <div class="bd-card-head"><h3 class="bd-card-title" id="bd-ov-goal-h">目标</h3><span class="bd-pill bd-badge-l2">L1 目标</span><span class="bd-card-sub" id="bd-ov-team"></span></div>
           <div class="bd-ov-goal-body" id="bd-ov-goal-body"><p class="bd-empty">加载中…</p></div>
         </section>
-        <section class="bd-card bd-ov-block" id="bd-ov-plan" aria-labelledby="bd-ov-plan-h">
+        <section class="bd-card bd-ov-block" data-block="ov-plan" id="bd-ov-plan" aria-labelledby="bd-ov-plan-h">
           <div class="bd-card-head"><h3 class="bd-card-title" id="bd-ov-plan-h">计划</h3><span class="bd-card-sub" id="bd-ov-plan-sub">teamGoal.plan</span></div>
           <div class="bd-ov-plan-body" id="bd-ov-plan-body"><p class="bd-empty">加载中…</p></div>
         </section>
       </div>
     </section>
     <section class="bd-ov-blocks" id="bd-ov-rest" aria-label="工作流 / 节奏 / L1.5">
-      <section class="bd-card bd-ov-block bd-ov-wf" id="bd-ov-workflow" aria-labelledby="bd-ov-workflow-h">
+      <section class="bd-card bd-ov-block bd-ov-wf" data-block="ov-workflow" id="bd-ov-workflow" aria-labelledby="bd-ov-workflow-h">
         <div class="bd-card-head"><h3 class="bd-card-title" id="bd-ov-workflow-h">工作流</h3><span class="bd-card-sub" id="bd-ov-workflow-sub">teamGoal.workflow · 7 阶段</span></div>
         <div class="bd-ov-workflow-body" id="bd-ov-workflow-body"><p class="bd-empty">加载中…</p></div>
       </section>
@@ -74,7 +74,7 @@
         <div class="bd-card-head"><h3 class="bd-card-title" id="bd-ov-rhythm-h">节奏</h3></div>
         <div class="bd-ov-rhythm-body" id="bd-ov-rhythm-body"><p class="bd-empty">加载中…</p></div>
       </section>
-      <section class="bd-card bd-ov-block bd-ov-l15" id="bd-ov-l15" aria-labelledby="bd-ov-l15-h">
+      <section class="bd-card bd-ov-block bd-ov-l15" data-block="ov-l15" id="bd-ov-l15" aria-labelledby="bd-ov-l15-h">
         <div class="bd-card-head"><h3 class="bd-card-title" id="bd-ov-l15-h">L1.5 大任务</h3><span class="bd-card-sub" id="bd-ov-l15-sub">用户意图 · 契约未实现（D1）</span><span class="bd-badge bd-badge-warn" id="bd-ov-l15-badge" hidden>示例 · 待 0.13 契约</span></div>
         <div class="bd-ov-l15-body" id="bd-ov-l15-body"><p class="bd-empty">加载中…</p></div>
       </section>
@@ -86,11 +86,11 @@
       </div>
       <div class="bd-card bd-ov-runtime-card">
         <h4 class="bd-section-title">关键指标 <span class="bd-count">任务数与消息数分列</span></h4>
-        <div class="bd-kpi-grid" id="bd-ov-kpi"></div>
+        <div class="bd-kpi-grid" id="bd-ov-kpi" data-block="ov-kpi-agents"></div>
       </div>
       <div class="bd-card bd-ov-runtime-card">
         <h4 class="bd-section-title">L2 线健康
-          <span class="bd-count" id="bd-ov-lines-count"></span>
+          <span class="bd-count" id="bd-ov-lines-count" data-block="ov-lines-count"></span>
           <span class="bd-legend" aria-label="层级图例">
             <span class="bd-legend-item"><span class="bd-legend-swatch bd-l1-swatch"></span>L1 负责人</span>
             <span class="bd-legend-item"><span class="bd-legend-swatch bd-l2-swatch"></span>L2 线·岗位</span>
@@ -112,7 +112,7 @@
           <div class="bd-ov-list" id="bd-ov-alerts"></div>
         </section>
       </div>
-      <section class="bd-card bd-ov-cost" aria-labelledby="bd-ov-cost-h">
+      <section class="bd-card bd-ov-cost" data-block="ov-cost" aria-labelledby="bd-ov-cost-h">
         <div class="bd-card-head"><h3 class="bd-card-title" id="bd-ov-cost-h">成本摘要</h3><span class="bd-card-sub" id="bd-ov-cost-sub"></span></div>
         <div class="bd-ov-cost-body" id="bd-ov-cost-body"></div>
       </section>
@@ -143,7 +143,7 @@
     </section>
     <p class="bd-source-line" id="bd-org-source"></p>
   </section>
-  <section class="bd-view" id="bd-view-tasks" data-view="tasks" role="tabpanel" aria-labelledby="bd-tab-tasks" hidden>
+  <section class="bd-view" id="bd-view-tasks" data-block="tasks-banner" data-view="tasks" role="tabpanel" aria-labelledby="bd-tab-tasks" hidden>
     <div class="bd-tasks" id="bd-tasks-view">
       <div class="bd-view-head">
         <h1 class="bd-view-title">任务</h1>
@@ -154,7 +154,7 @@
           <span class="bd-legend-item">任务数 = distinct taskRef；消息数 = 消息条数（两口径分列）</span>
         </p>
       </div>
-      <section class="bd-tasks-kpi" aria-label="任务关键指标">
+      <section class="bd-tasks-kpi" data-block="tasks-kpi" aria-label="任务关键指标">
         <div class="bd-tasks-kpi-card"><span class="bd-tasks-kpi-label">任务数</span><span class="bd-tasks-kpi-value num" id="bd-tasks-kpi-total">—</span><span class="bd-tasks-kpi-hint">distinct taskRef</span></div>
         <div class="bd-tasks-kpi-card"><span class="bd-tasks-kpi-label">进行中</span><span class="bd-tasks-kpi-value num" id="bd-tasks-kpi-doing">—</span><span class="bd-tasks-kpi-hint">示例口径</span></div>
         <div class="bd-tasks-kpi-card"><span class="bd-tasks-kpi-label">阻塞</span><span class="bd-tasks-kpi-value num" id="bd-tasks-kpi-blocked">—</span><span class="bd-tasks-kpi-hint">byState 归并</span></div>
@@ -165,7 +165,7 @@
         <button type="button" class="bd-tasks-tab" role="tab" data-pane="history" aria-selected="false">历史任务</button>
         <button type="button" class="bd-tasks-tab" role="tab" data-pane="official" aria-selected="false">官方·L3 任务</button>
       </div>
-      <div class="bd-tasks-filters" role="group" aria-label="任务筛选">
+      <div class="bd-tasks-filters" data-block="tasks-wi-select" role="group" aria-label="任务筛选">
         <div class="bd-chips" id="bd-tasks-status" role="group" aria-label="按状态筛选">
           <button type="button" class="bd-chip" data-status="all" aria-pressed="true">全部</button>
           <button type="button" class="bd-chip" data-status="doing" aria-pressed="false">进行中</button>
@@ -179,15 +179,15 @@
         <label class="bd-checkbox"><input type="checkbox" id="bd-tasks-hasl3"> 只看有 L3 拆分</label>
         <button type="button" class="bd-btn bd-tasks-reset" id="bd-tasks-reset">重置</button>
       </div>
-      <p class="bd-tasks-summary" id="bd-tasks-summary">加载中…</p>
-      <div class="bd-tasks-list" id="bd-tasks-list"><p class="bd-empty">加载中…</p></div>
-      <div class="bd-tasks-historywrap" id="bd-tasks-history" hidden>
+      <p class="bd-tasks-summary" id="bd-tasks-summary" data-block="tasks-count">加载中…</p>
+      <div class="bd-tasks-list" id="bd-tasks-list" data-block="tasks-list"><p class="bd-empty">加载中…</p></div>
+      <div class="bd-tasks-historywrap" id="bd-tasks-history" data-block="tasks-history" hidden>
         <p class="bd-tasks-history-note">历史任务 · 按消息终态近似 · 非任务完成态（仅事实陈述，不参与任何完成率/完成数 KPI）</p>
         <div class="bd-tasks-history-list" id="bd-tasks-history-list"></div>
       </div>
       <section class="bd-card bd-tasks-recent" aria-labelledby="bd-tasks-recent-h">
         <div class="bd-card-head"><h2 class="bd-card-title" id="bd-tasks-recent-h">最近消息流</h2><span class="bd-card-sub">最近 10 条 · 只读 · 摘要截断</span></div>
-        <div class="bd-tasks-recent-list" id="bd-tasks-recent-list"></div>
+        <div class="bd-tasks-recent-list" id="bd-tasks-recent-list" data-block="tasks-recent"></div>
       </section>
       <p class="bd-source-line" id="bd-tasks-source"></p>
     </div>
