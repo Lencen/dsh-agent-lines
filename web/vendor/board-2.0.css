@@ -404,6 +404,22 @@ a { color: var(--bd-info); text-decoration: none; }
   border-radius: var(--bd-radius-sm); background: var(--bd-neutral-soft); color: var(--bd-text-muted);
   border: 1px dashed var(--bd-border-strong); font-size: var(--bd-fs-xs); line-height: var(--bd-lh-xs);
 }
+/* 0.14.3 空态（E1/E2/E7）：短形必须是 button（触屏可达），命中区 >=24x24，原因句禁止截断 */
+button.bd-unavailable {
+  font: inherit; font-size: var(--bd-fs-xs); line-height: var(--bd-lh-xs); cursor: pointer;
+  min-width: 24px; min-height: 24px; text-align: start; white-space: normal; overflow-wrap: anywhere;
+  text-overflow: clip; -webkit-line-clamp: unset;
+}
+button.bd-unavailable:hover { background: var(--bd-surface-2); color: var(--bd-text); }
+button.bd-unavailable[aria-expanded="true"] { border-style: solid; color: var(--bd-text); }
+.bd-unavailable:focus-visible { outline: 2px solid var(--bd-accent, #3f5d8c); outline-offset: 2px; }
+span.bd-unavailable { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.bd-gap-detail {
+  display: block; margin-top: var(--bd-sp-1); color: var(--bd-text-muted);
+  font-size: var(--bd-fs-xs); line-height: var(--bd-lh-xs);
+  white-space: normal; overflow-wrap: anywhere; text-overflow: clip; max-width: 48ch;
+}
+.bd-gap-detail[hidden] { display: none; }
 .bd-error-banner {
   border: 1px solid var(--bd-danger); background: var(--bd-danger-soft); color: var(--bd-danger);
   border-radius: var(--bd-radius-sm); padding: var(--bd-sp-2) var(--bd-sp-3); margin-bottom: var(--bd-sp-3);

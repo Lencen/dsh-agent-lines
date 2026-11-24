@@ -35,12 +35,12 @@
 <dd>writer</dd>
 <dt>DSH session</dt>
 <dd>
-<span class="mono">未采集（待 0.13 契约）</span> <button type="button" class="bd-btn" data-md-copy="" aria-label="复制 DSH session">复制</button> <span class="bd-member-copyfb" data-md-copyfb="">
+<span data-gap="D8" data-gap-label="DSH session" data-gap-fix="平台给出 session 投影后显示真实值"></span> <button type="button" class="bd-btn" data-md-copy="" aria-label="复制 DSH session">复制</button> <span class="bd-member-copyfb" data-md-copyfb="">
 </span>
 </dd>
 <dt>agent id</dt>
 <dd>
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D2" data-gap-label="agent id"></span>
 </dd>
 <dt>团队</dt>
 <dd>lines-video-team</dd>
@@ -91,13 +91,13 @@
 <div class="bd-member-card">
 <span class="bd-member-cardk">入队时间（线创建时间）</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D8" data-gap-label="入队时间"></span>
 </span>
 </div>
 <div class="bd-member-card">
-<span class="bd-member-cardk">工作时长（未采集/采样估计）</span>
+<span class="bd-member-cardk">工作时长（采样估计）</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D4" data-gap-label="工作时长"></span>
 </span>
 </div>
 <div class="bd-member-card">
@@ -107,7 +107,7 @@
 <div class="bd-member-card">
 <span class="bd-member-cardk">完成率</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D6" data-gap-label="完成率"></span>
 </span>
 </div>
 <div class="bd-member-card">
@@ -117,31 +117,31 @@
 <div class="bd-member-card">
 <span class="bd-member-cardk">当前并行任务</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D4" data-gap-label="当前并行任务"></span>
 </span>
 </div>
 <div class="bd-member-card">
 <span class="bd-member-cardk">执行次数（成员级）</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D2" data-gap-label="执行次数（成员级）"></span>
 </span>
 </div>
 <div class="bd-member-card">
 <span class="bd-member-cardk">token（成员级）</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D3" data-gap-label="token（成员级）"></span>
 </span>
 </div>
 <div class="bd-member-card">
 <span class="bd-member-cardk">最近交接</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D8" data-gap-label="最近交接"></span>
 </span>
 </div>
 <div class="bd-member-card">
 <span class="bd-member-cardk">最近换代</span>
 <span class="bd-member-cardv">
-<span class="bd-unavailable">未采集（待 0.13 契约）</span>
+<span data-gap="D8" data-gap-label="最近换代"></span>
 </span>
 </div>
 </div>
@@ -279,9 +279,10 @@
 </details>
 </div>
 </section>
-<p class="bd-source-line" id="bd-member-snapshot">只读视图 · 缺失数据均显示「未采集（待 0.13 契约）」；成员执行次数/token 无成员级契约，不按线/会话分摊。数据时刻 未采集（无快照时刻）· 该字段未接入。</p>
+<p class="bd-source-line" id="bd-member-snapshot">只读视图 · 缺失字段一律标出 D 编号与白名单原因（契约未实现 / 官方未提供）；成员执行次数/token 无成员级契约，不按线/会话分摊。数据时刻：快照过期（无快照时刻）。</p>
 </div>
 </main>
+<script src="/vendor/board2-gap.js"></script>
 <script>
 (function () {
   'use strict'
@@ -307,16 +308,16 @@
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)) }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] }) }
   function initial(s) { s = String(s || '').trim(); if (!s) return '?'; var c = s.charAt(0); return /[a-z]/.test(c) ? c.toUpperCase() : c }
-  function unavailable() { return '<span class="bd-unavailable">未采集（待 0.13 契约）</span>' }
+  function unavailable(id, label) { return window.BD2Gap.auto(id || 'D8', label || '该字段', {}) }
   function setCol(i, heading, paras, refs, srcPath) {
     var cols = $$('.bd-member-charter-col'); var col = cols[i]; if (!col) return
     var real = paras.filter(function (p) { return p })
-    var body = real.length ? real.map(function (p) { return '<p>' + esc(p) + '</p>' }).join('') : '<p class="bd-unavailable">未采集（缺 charter）</p>'
-    col.innerHTML = '<h3>' + heading + '</h3>' + body + '<p class="bd-member-src">' + esc(srcPath ? srcPath + '#' + refs.join('；#') : '引用：未采集（缺 charter）') + '</p>'
+    var body = real.length ? real.map(function (p) { return '<p>' + esc(p) + '</p>' }).join('') : '<p>' + window.BD2Gap.auto('D2', '角色定义') + '</p>'
+    col.innerHTML = '<h3>' + heading + '</h3>' + body + '<p class="bd-member-src">' + esc(srcPath ? srcPath + '#' + refs.join('；#') : '引用：' + window.BD2Gap.reason('D2')) + '</p>'
   }
   function renderTasks(tasks, refs, byMap) {
     var demo = demoOn()
-    if (!refs.length) { tasks.innerHTML = '<p class="bd-wi-empty">未采集（无可归并 taskRef）</p>'; return }
+    if (!refs.length) { tasks.innerHTML = '<p class="bd-wi-empty">' + window.BD2Gap.auto('D8', '参与任务') + '</p>'; return }
     var groups = []
     var used = {}
     // 0.14.2：默认路径不按示例归组（任务一律走「未关联 / 空态」）；?demo=1 才恢复 L1.5 归组
@@ -329,14 +330,14 @@
     tasks.innerHTML = groups.map(function (g) {
       var items = g.refs.map(function (ref) {
         var hit = byMap[ref]
-        var l3 = hit ? 'L3 未采集' : 'L3 未采集'
-        return '<details class="bd-member-taskitem" open><summary><span class="mono">' + esc(ref) + '</span> <span class="bd-badge ' + (hit ? 'bd-badge-info' : 'bd-badge-muted') + '">' + (hit ? '按消息状态' : '未采集') + '</span>' +
+        var l3 = window.BD2Gap.auto('D5', 'L3 拆分任务')
+        return '<details class="bd-member-taskitem" open><summary><span class="mono">' + esc(ref) + '</span> <span class="bd-badge ' + (hit ? 'bd-badge-info' : 'bd-badge-muted') + '">' + (hit ? '按消息状态' : window.BD2Gap.reason('D6')) + '</span>' +
           '<span class="bd-member-taskname">' + (hit ? 'L2 线任务 · 消息 ' + (hit.messageCount || 0) + ' 条' : 'L2 线任务') + '</span>' +
-          '<span class="bd-member-taskat">' + (hit ? new Date(hit.latestAt).toLocaleString('zh-CN', { hour12: false }) : '未采集') + '</span>' +
+          '<span class="bd-member-taskat">' + (hit ? new Date(hit.latestAt).toLocaleString('zh-CN', { hour12: false }) : window.BD2Gap.auto('D8', '最近活跃')) + '</span>' +
           '<span class="bd-member-taskn">' + l3 + '</span></summary>' +
           (demo
-            ? '<div class="bd-member-l3group"><b class="bd-member-l3title">L3 拆分任务 · 1（示例/未采集）</b><div class="bd-member-l3row"><span class="mono">' + esc(ref) + '#L3</span> <span class="bd-badge bd-badge-warn">示例</span><span>L3 拆分任务未采集（0.13 契约）</span><span class="bd-member-taskat">—</span></div></div>'
-            : '<div class="bd-member-l3group"><b class="bd-member-l3title">L3 拆分任务未采集（workItems 契约未实现 · KNOWN_ISSUES D1）</b></div>') + '</details>'
+            ? '<div class="bd-member-l3group"><b class="bd-member-l3title">L3 拆分任务 · 1（示例）</b><div class="bd-member-l3row"><span class="mono">' + esc(ref) + '#L3</span> <span class="bd-badge bd-badge-warn">示例</span>' + window.BD2Gap.auto('D5', 'L3 拆分任务') + '<span class="bd-member-taskat">—</span></div></div>'
+            : '<div class="bd-member-l3group">' + window.BD2Gap.auto('D1', 'L3 拆分任务') + '</div>') + '</details>'
       }).join('')
       var badge = g.title ? '<span class="bd-badge bd-badge-l15">L1.5</span>' : '<span class="bd-badge bd-badge-muted">未关联 L1.5</span>'
       var title = g.title ? '<a class="bd-member-taskname" href="/workitem?id=' + encodeURIComponent(g.id) + (demo ? '&demo=1' : '') + '">' + esc(g.title) + '</a>' : ''
@@ -356,9 +357,9 @@
       ]).then(function (bundle) {
         var live = bundle[0]
         var membersResp = bundle[1]
-        // 0.14.2 C4.4：数据时刻取自 /api/live.generatedAt|snapshotAt，缺失显式「未采集（无快照时刻）」，不写死日期
+        // 0.14.2 C4.4：数据时刻取自 /api/live.generatedAt|snapshotAt；缺失写「快照过期（无快照时刻）」，不写死日期、不拿当前时钟冒充
         var snapEl = document.getElementById('bd-member-snapshot')
-        if (snapEl) snapEl.textContent = '只读视图 · 缺失数据均显示「未采集（待 0.13 契约）」；成员执行次数/token 无成员级契约，不按线/会话分摊。数据时刻 ' + ((live && (live.generatedAt || live.snapshotAt)) ? new Date(live.generatedAt || live.snapshotAt).toLocaleString('zh-CN', { hour12: false }) : '未采集（无快照时刻）· 该字段未接入')
+        if (snapEl) snapEl.textContent = '只读视图 · 缺失字段一律标出 D 编号与白名单原因（契约未实现 / 官方未提供）；成员执行次数/token 无成员级契约，不按线/会话分摊。数据时刻 ' + ((live && (live.generatedAt || live.snapshotAt)) ? new Date(live.generatedAt || live.snapshotAt).toLocaleString('zh-CN', { hour12: false }) : '快照过期（无快照时刻）')
         var member = (membersResp && Array.isArray(membersResp.members)) ? membersResp.members.filter(function (m) { return m.label === key })[0] : null
         var lines = (live && live.lines) || []
         var ws = ((live && live.teamWorkspace) || {}).lines || []
@@ -370,17 +371,17 @@
         $('.bd-member-name').textContent = name
         $('.bd-member-crumb').textContent = '看板 / 团队 / ' + name
         var sub = $('.bd-member-sub')
-        if (sub) sub.innerHTML = '<span class="bd-badge bd-badge-l2">角色线</span> ' + esc((line && line.role) || '职责未采集') + ' · 上级：' + esc((live && live.managerLine && live.managerLine.label) || '未采集')
+        if (sub) sub.innerHTML = '<span class="bd-badge bd-badge-l2">角色线</span> ' + ((line && line.role) ? esc(line.role) : window.BD2Gap.auto('D8', '职责')) + ' · 上级：' + ((live && live.managerLine && live.managerLine.label) ? esc(live.managerLine.label) : window.BD2Gap.auto('D2', '上级'))
         var av = $('.bd-avatar')
-        if (av) { av.textContent = initial(name); av.setAttribute('role', 'img'); av.setAttribute('data-avatar-key', key); av.setAttribute('data-avatar-init', initial(name)); av.setAttribute('aria-label', name + '，' + ((line && line.role) || '角色未采集')); av.className = 'bd-avatar bd-avatar-48 ' + PAL[fnv1a(key) % 9] }
+        if (av) { av.textContent = initial(name); av.setAttribute('role', 'img'); av.setAttribute('data-avatar-key', key); av.setAttribute('data-avatar-init', initial(name)); av.setAttribute('aria-label', name + '，' + ((line && line.role) || window.BD2Gap.reason('D8'))); av.className = 'bd-avatar bd-avatar-48 ' + PAL[fnv1a(key) % 9] }
         var state = $('.bd-member-state')
-        if (state) var LC = { active: '在线', hibernating: '离线（休眠）', retired: '离线（退役）' }; var lc = (line && line.lifecycle) || ''; state.innerHTML = '<span class="bd-badge ' + (lc === 'active' ? 'bd-badge-ok' : 'bd-badge-muted') + '">' + esc(LC[lc] || '未采集') + '</span><span class="bd-member-last">最近活跃 ' + esc(line && line.lastSeen ? new Date(line.lastSeen).toLocaleString('zh-CN', { hour12: false }) : '未采集') + '</span>'
+        if (state) var LC = { active: '在线', hibernating: '离线（休眠）', retired: '离线（退役）' }; var lc = (line && line.lifecycle) || ''; state.innerHTML = '<span class="bd-badge ' + (lc === 'active' ? 'bd-badge-ok' : 'bd-badge-muted') + '">' + esc(LC[lc] || window.BD2Gap.reason('D8')) + '</span><span class="bd-member-last">最近活跃 ' + esc(line && line.lastSeen ? new Date(line.lastSeen).toLocaleString('zh-CN', { hour12: false }) : window.BD2Gap.reason('D8')) + '</span>'
         var dd = $$('.bd-kv dd')
         if (dd[0]) dd[0].textContent = key
         function truncv(v, n) { v = String(v == null ? '' : v); return v.length > n ? v.slice(0, n) + '…' : v }
         if (dd[1]) dd[1].innerHTML = member && member.sessionId ? '<span class="mono" title="' + esc(member.sessionId) + '">' + esc(truncv(member.sessionId, 20)) + '</span>' : unavailable()
         if (dd[2]) dd[2].innerHTML = member && member.agentId ? '<span class="mono" title="' + esc(member.agentId) + '">' + esc(truncv(member.agentId, 20)) + '</span>' + (member.instanceId ? ' <span class="bd-member-src" title="' + esc(member.instanceId) + '">instance ' + esc(truncv(member.instanceId, 10)) + '</span>' : '') : unavailable()
-        if (dd[3]) dd[3].textContent = (live && live.teamName) || '未采集'
+        if (dd[3]) dd[3].textContent = (live && live.teamName) || window.BD2Gap.reason('D8')
         if (dd[4]) dd[4].textContent = '只读视图：不提供发消息/审批/交接控件；不显示 token/密钥原文。'
         var sec = (w && w.sections) || {}
         var srcPath = (w && w.source) || ''
@@ -388,7 +389,7 @@
         setCol(1, '职位要求', [sec.quality, sec.boundaries], ['quality', 'boundaries'], srcPath)
         setCol(2, '执行规范', [sec.collaboration, sec.dispatch, sec.outputs], ['collaboration', 'dispatch', 'outputs'], srcPath)
         var srcLine = $('.bd-member-source')
-        if (srcLine) srcLine.textContent = '来源：' + (srcPath || '未采集') + ' · 只读'
+        if (srcLine) srcLine.textContent = '来源：' + (srcPath || window.BD2Gap.reason('D8')) + ' · 只读'
         var cards = $$('.bd-member-card .bd-member-cardv')
         var byLine = (live && live.lineTasks && live.lineTasks.byLine) || []
         var hit = byLine.filter(function (x) { return x.line === key })[0]
@@ -396,16 +397,16 @@
         if (cards[4]) cards[4].innerHTML = hit ? esc(String(hit.failed || 0)) : unavailable()
         var tasks = $('.bd-member-tasks')
         var myRefs = by.filter(function (x) { return (x.byLine || []).some(function (b) { return b.line === key }) }).map(function (x) { return x.taskRef })
-        function dtm(ms) { if (!ms) return '未采集'; try { return new Date(ms).toLocaleString('zh-CN', { hour12: false }) } catch (e) { return '未采集' } }
+        function dtm(ms) { if (!ms) return window.BD2Gap.auto('D8', '时间'); try { return new Date(ms).toLocaleString('zh-CN', { hour12: false }) } catch (e) { return window.BD2Gap.reason('D8') } }
         var cAcked = 0, cTotal = 0
         by.forEach(function (x) { if (myRefs.indexOf(x.taskRef) < 0) return; cTotal += x.messageCount || 0; cAcked += (x.byState && x.byState.acked) || 0 })
         if (cards[0]) cards[0].innerHTML = member && member.createdAt ? esc(dtm(member.createdAt)) + '<span class="bd-member-src">basis：lines.created_at（入队时间，非启动时间）</span>' : unavailable()
-        if (cards[3]) cards[3].innerHTML = cTotal > 0 ? esc(Math.round(cAcked / cTotal * 100) + '%（按消息终态近似 · 非任务完成态）') : '未采集（无状态源）'
+        if (cards[3]) cards[3].innerHTML = cTotal > 0 ? esc(Math.round(cAcked / cTotal * 100) + '%（按消息终态近似 · 非任务完成态）') : window.BD2Gap.auto('D6', '完成率')
         var rb = (line && Array.isArray(line.rebinds) && line.rebinds[0]) || null
         if (cards[8]) cards[8].innerHTML = rb ? esc(String(rb.from || '?').slice(0, 8) + ' -> ' + String(rb.to || '?').slice(0, 8)) + '<span class="bd-member-src">' + esc((rb.reason || '') + ' · ' + dtm(rb.at)) + '</span>' : unavailable()
         if (tasks) renderTasks(tasks, myRefs, byMap)
-      }).catch(function () { var n = $('.bd-member-name'); if (n) n.textContent = '未采集（数据源不可得）' })
-    }).catch(function () { var n = $('.bd-member-name'); if (n) n.textContent = '未采集（服务不可得）' })
+      }).catch(function () { var n = $('.bd-member-name'); if (n) n.innerHTML = '<p class="bd-error-banner">读取失败：/api/live 数据源不可得（读取不到不等于没有数据）</p>' })
+    }).catch(function () { var n = $('.bd-member-name'); if (n) n.innerHTML = '<p class="bd-error-banner">读取失败：/api/live 服务不可得（读取不到不等于没有数据）</p>' })
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install); else install()
 })()

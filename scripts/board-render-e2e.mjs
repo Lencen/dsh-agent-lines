@@ -210,7 +210,7 @@ try {
     let orgReady = false
     for (let i = 0; i < 100; i++) { orgReady = await evaluate('document.querySelectorAll("#bd-org-roles .bd-org-role-row").length > 0').catch(() => false); if (orgReady) break; await sleep(200) }
     check('board2 org：agent KPI 为数字（members.length）', /^[0-9]+$/.test(String(await evaluate('(document.querySelector("#bd-org-kpi-agents")||{}).textContent||""')).trim()))
-    check('board2 org：负载显示 turns/steps 或未采集', /turns|未采集/.test(String(await evaluate('(document.querySelector("#bd-org-roles")||{}).textContent||""'))))
+    check('board2 org：负载显示 turns/steps 或白名单原因', /turns|官方未提供|该字段未接入|快照过期|契约未实现/.test(String(await evaluate('(document.querySelector("#bd-org-roles")||{}).textContent||""'))))
     check('board2 org：source line 非空', String(await evaluate('(document.querySelector("#bd-org-source")||{}).textContent||""')).length > 10)
     await send('Page.navigate', { url: b2.url + 'member?id=writer' })
     let memReady = false
@@ -252,7 +252,7 @@ try {
     check('board2 workitem 默认：示例任务明确「已移出默认视图」', /示例数据/.test(wiDefault.title) && /已移出默认视图/.test(wiDefault.title), wiDefault.title)
     check('board2 workitem 默认：不渲染示例甘特/工作流/6 行表', wiDefault.wfCards === 0 && wiDefault.tableRows === 0 && !/0\.12\.0 发布准备|官网文案改版|视频 v2 收尾/.test(wiDefault.body), 'wf=' + wiDefault.wfCards + ' rows=' + wiDefault.tableRows)
     check('board2 workitem 容器回归：8 分区 + 甘特/表格容器', wiDefault.secs === 8 && wiDefault.gantt && wiDefault.tablewrap, 'secs=' + wiDefault.secs)
-    check('board2 workitem 默认：无写死快照时刻', !/2026-11-13 09:28:52/.test(wiDefault.body) && /未采集（无快照时刻）/.test(wiDefault.snapshot), wiDefault.snapshot.slice(0, 80))
+    check('board2 workitem 默认：无写死快照时刻', !/2026-11-13 09:28:52/.test(wiDefault.body) && /快照过期|该字段未接入|无快照时刻/.test(wiDefault.snapshot), wiDefault.snapshot.slice(0, 80))
     // 0.14.2 C1.1：真实 id（非 wi-demo）也不得残留示例标题/面包屑
     await send('Page.navigate', { url: b2.url + 'workitem?id=real-1' })
     await waitFor('/大任务未接入/.test((document.querySelector(".bd-wi-page-title")||{}).textContent || "")')
@@ -273,7 +273,7 @@ try {
     const wiDemo = JSON.parse(String(await evaluate('(function(){var banner=document.querySelector(".bd-demo-banner");return JSON.stringify({banner:banner?{text:banner.innerText.trim(),hidden:banner.hidden,top:Math.round(banner.getBoundingClientRect().top)}:null,evidence:(document.querySelector("#bd-wi-evidence-list")||{}).textContent||"",gantt:(document.querySelector("#bd-wi-gantt-note")||{}).textContent||""})})()')))
     check('board2 workitem demo：横幅可见', !!wiDemo.banner && wiDemo.banner.hidden === false && /示例数据（非真实）/.test(wiDemo.banner.text))
     check('board2 workitem demo：证据区有事实或原因', String(wiDemo.evidence).length > 8)
-    check('board2 workitem demo：甘特真实跨度或显式空态', /真实跨度|未绘制|无时间数据/.test(String(wiDemo.gantt)))
+    check('board2 workitem demo：甘特真实跨度或显式空态', /真实跨度|未绘制|无时间数据|官方未提供|该字段未接入|快照过期|契约未实现/.test(String(wiDemo.gantt)))
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     await sleep(600)
     check('board2 workitem：390 无横向溢出', (await evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')) <= 1)
@@ -284,9 +284,9 @@ try {
     for (let i = 0; i < 100; i++) { costReady = await evaluate('!!(document.querySelector("#bd-cost-kpis") && document.querySelector("#bd-cost-kpis").children.length)').catch(() => false); if (costReady) break; await sleep(200) }
     check('board2 cost：KPI 3 卡', await evaluate('document.querySelectorAll("#bd-cost-kpis .bd-kpi").length') === 3)
     check('board2 cost：badges 非空', String(await evaluate('(document.querySelector("#bd-cost-badges")||{}).textContent||""')).length > 5)
-    check('board2 cost：stats 5 项齐（缺字段未采集）', await evaluate('document.querySelectorAll("#bd-cost-stats .bd-pill").length') === 5 && /未采集/.test(String(await evaluate('(document.querySelector("#bd-cost-stats")||{}).textContent||""'))))
+    check('board2 cost：stats 5 项齐（缺字段未采集）', await evaluate('document.querySelectorAll("#bd-cost-stats .bd-pill").length') === 5 && /官方未提供|快照过期|该字段未接入/.test(String(await evaluate('(document.querySelector("#bd-cost-stats")||{}).textContent||""'))))
     check('board2 cost：2 图表容器为 canvas 或显式未采集', await evaluate('(function(){var ids=["bd-cost-chart-day","bd-cost-chart-line"];return ids.every(function(id){var n=document.getElementById(id);return !!n && (!!n.querySelector("canvas") || !!n.querySelector(".bd-chart-na"))})})()') === true)
-    check('board2 cost：member 不可得块', /不可得/.test(String(await evaluate('(document.querySelector("#bd-view-cost .bd-cost-member")||{}).textContent||""'))))
+    check('board2 cost：member 不可得块', /官方未提供|该字段未接入|不可得/.test(String(await evaluate('(document.querySelector("#bd-view-cost .bd-cost-member")||{}).textContent||""'))))
     check('board2 cost：source line 非空', String(await evaluate('(document.querySelector("#bd-cost-source")||{}).textContent||""')).length > 10)
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     await sleep(700)

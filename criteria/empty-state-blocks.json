@@ -1,0 +1,171 @@
+{
+  "_meta": {
+    "purpose": "E3.2 判据侧固定块清单（分母来源）；dev 不得修改，改动须升版本并记增量",
+    "status": "草案 v0.1 — 待 UIUX 确认、Lead 冻结",
+    "maxBlocksPerPage": 8,
+    "note": "block = 判据侧认定的事实位；source=absent 表示该块在 0.14.2 无数据源（应按 E6.1 显示未采集），present 表示有源（真 0 须显示 0）"
+  },
+  "overview": [
+    {
+      "id": "ov-goal",
+      "label": "团队目标",
+      "source": "present"
+    },
+    {
+      "id": "ov-plan",
+      "label": "计划",
+      "source": "present"
+    },
+    {
+      "id": "ov-workflow",
+      "label": "工作流",
+      "source": "present"
+    },
+    {
+      "id": "ov-l15",
+      "label": "L1.5 大任务",
+      "source": "present"
+    },
+    {
+      "id": "ov-lines-count",
+      "label": "线数总述",
+      "source": "present"
+    },
+    {
+      "id": "ov-kpi-agents",
+      "label": "agent 实例数",
+      "source": "present"
+    },
+    {
+      "id": "ov-cost",
+      "label": "成本统计 5 项",
+      "source": "absent"
+    },
+    {
+      "id": "ov-version",
+      "label": "版本与数据时刻",
+      "source": "present"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "tasks-kpi",
+      "label": "KPI 卡片",
+      "source": "present"
+    },
+    {
+      "id": "tasks-wi-select",
+      "label": "任务选择器",
+      "source": "present"
+    },
+    {
+      "id": "tasks-list",
+      "label": "任务列表",
+      "source": "present"
+    },
+    {
+      "id": "tasks-history",
+      "label": "历史 pane",
+      "source": "present"
+    },
+    {
+      "id": "tasks-recent",
+      "label": "最近消息流",
+      "source": "present"
+    },
+    {
+      "id": "tasks-count",
+      "label": "计数总述",
+      "source": "present"
+    },
+    {
+      "id": "tasks-banner",
+      "label": "示例横幅",
+      "source": "present"
+    }
+  ],
+  "workitem": [
+    {
+      "id": "wi-head",
+      "label": "任务头",
+      "source": "present"
+    },
+    {
+      "id": "wi-metrics",
+      "label": "L2/L3/agent/token 指标",
+      "source": "absent"
+    },
+    {
+      "id": "wi-gantt",
+      "label": "甘特",
+      "source": "absent"
+    },
+    {
+      "id": "wi-table",
+      "label": "6 行明细表",
+      "source": "absent"
+    },
+    {
+      "id": "wi-evidence",
+      "label": "时间线证据",
+      "source": "absent"
+    },
+    {
+      "id": "wi-status",
+      "label": "任务态",
+      "source": "absent"
+    },
+    {
+      "id": "wi-priority",
+      "label": "优先级",
+      "source": "absent"
+    },
+    {
+      "id": "wi-approval",
+      "label": "审批记录",
+      "source": "absent"
+    }
+  ],
+  "member": [
+    {
+      "id": "member-head",
+      "label": "成员头（上级）",
+      "source": "absent"
+    },
+    {
+      "id": "member-charter",
+      "label": "角色定义/职位要求/执行规范",
+      "source": "absent"
+    },
+    {
+      "id": "member-worktime",
+      "label": "入队时间/工作时长",
+      "source": "present"
+    },
+    {
+      "id": "member-completion",
+      "label": "完成率",
+      "source": "absent"
+    },
+    {
+      "id": "member-handoff",
+      "label": "最近交接",
+      "source": "present"
+    },
+    {
+      "id": "member-avatar",
+      "label": "头像 a11y",
+      "source": "present"
+    },
+    {
+      "id": "member-tasks",
+      "label": "L3 任务",
+      "source": "absent"
+    },
+    {
+      "id": "member-tokens",
+      "label": "成员级 token",
+      "source": "absent"
+    }
+  ]
+}

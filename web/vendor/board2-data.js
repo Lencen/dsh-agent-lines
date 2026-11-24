@@ -10,13 +10,13 @@
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] }) }
   function isNum(n) { return typeof n === 'number' && isFinite(n) }
-  function fmtNum(n) { return isNum(n) ? Number(n).toLocaleString('zh-CN') : '未采集' }
-  function kfmt(n) { if (!isNum(n)) return '未采集'; var v = Number(n); if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(1) + 'M'; if (Math.abs(v) >= 1e3) return (v / 1e3).toFixed(1) + 'k'; return String(Math.round(v)) }
+  function fmtNum(n) { return isNum(n) ? Number(n).toLocaleString('zh-CN') : window.BD2Gap.reason('D8') }
+  function kfmt(n) { if (!isNum(n)) return window.BD2Gap.reason('D8'); var v = Number(n); if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(1) + 'M'; if (Math.abs(v) >= 1e3) return (v / 1e3).toFixed(1) + 'k'; return String(Math.round(v)) }
   function pad2(n) { return n < 10 ? '0' + n : '' + n }
   function dayOf(ms) { if (!isNum(ms)) return ''; var d = new Date(ms); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) }
-  function dt(ms) { if (!isNum(ms)) return '未采集'; var d = new Date(ms); return dayOf(ms) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) }
+  function dt(ms) { if (!isNum(ms)) return window.BD2Gap.reason('D8'); var d = new Date(ms); return dayOf(ms) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) }
   function tone(name, fb) { try { var v = getComputedStyle(document.documentElement).getPropertyValue(name); v = (v || '').trim(); return v || fb } catch (e) { return fb } }
-  function na(reason) { return '<span class="bd-unavailable" title="' + esc(reason || '字段未采集') + '">未采集</span>' }
+  function na(label, id) { return window.BD2Gap.auto(id || 'D8', label || '该字段', {}) }
   function byId(id) { return document.getElementById(id) }
   function lineRoles(data) { var map = {}; ((data && data.lines) || []).forEach(function (l) { map[l.label] = l.role || l.title || l.label }); return map }
   function roleOf(map, line) { return map[line] || line }
@@ -77,15 +77,15 @@
     var lineCountAvail = linesAvail
     if (linesAvail) lt.byLine.forEach(function (l) { if (!isNum(l.taskCount)) lineCountAvail = false; else if (l.taskCount > 0) lineCount++ })
     var items = [
-      { label: '线任务', value: taskAvail ? fmtNum(lt.taskCount) : null, reason: 'lineTasks.taskCount 未采集', hint: '任务数（distinct taskRef）' },
+      { label: '线任务', value: taskAvail ? fmtNum(lt.taskCount) : null, reason: 'lineTasks.taskCount ' + window.BD2Gap.reason('D8'), hint: '任务数（distinct taskRef）' },
       { label: '完成', value: st.available ? fmtNum(st.done) : null, reason: '缺 byTaskRef[].byState', hint: '按消息终态近似 · 非任务完成态' },
       { label: '进行中', value: st.available ? fmtNum(st.progress) : null, reason: '缺 byTaskRef[].byState', hint: '按消息终态近似 · 非任务完成态' },
-      { label: '阻塞', value: null, reason: 'lineTasks 不提供 blocked 字段', hint: '未采集 · 不显示 0' },
-      { label: '超时', value: null, reason: 'lineTasks 不提供 stale 字段', hint: '未采集 · 不显示 0' },
+      { label: '阻塞', value: null, reason: 'lineTasks 不提供 blocked 字段', hint: window.BD2Gap.reason('D8') + ' · 不显示 0' },
+      { label: '超时', value: null, reason: 'lineTasks 不提供 stale 字段', hint: window.BD2Gap.reason('D8') + ' · 不显示 0' },
       { label: '参与线数', value: lineCountAvail ? fmtNum(lineCount) : null, reason: '缺 byLine[].taskCount', hint: 'byLine[].taskCount > 0 的 L2 线数' }
     ]
     root.innerHTML = items.map(function (it) {
-      var val = it.value == null ? na(it.reason) : it.value
+      var val = it.value == null ? na(String(it.reason || '').replace(/' + window.BD2Gap.reason('D8') + '/g, '')) : it.value
       return '<div class="bd-kpi"><div class="bd-kpi-label">' + esc(it.label) + '</div><div class="bd-kpi-value num">' + val + '</div><div class="bd-kpi-hint">' + esc(it.hint) + '</div></div>'
     }).join('')
   }
@@ -94,8 +94,8 @@
     var lt = data && data.lineTasks
     var total = lt && lt.total
     var all = data && data.messages && data.messages.total
-    var html = '<span>消息 <b class="bd-num">' + (isNum(total) ? fmtNum(total) : na('lineTasks.total 未采集')) + '</b> 条（lineTasks.total）</span>'
-    html += '<span>全部消息 <b class="bd-num">' + (isNum(all) ? fmtNum(all) : na('messages.total 未采集')) + '</b> 条（messages.total，含无线任务消息）</span>'
+    var html = '<span>消息 <b class="bd-num">' + (isNum(total) ? fmtNum(total) : na('lineTasks.total')) + '</b> 条（lineTasks.total）</span>'
+    html += '<span>全部消息 <b class="bd-num">' + (isNum(all) ? fmtNum(all) : na('messages.total')) + '</b> 条（messages.total，含无线任务消息）</span>'
     el.innerHTML = html
   }
 
@@ -111,7 +111,7 @@
       return
     }
     if (!lt || !isNum(lt.taskCount) || !st.available) {
-      chartNa(id, 'bd-data-stack-note', '未采集 · 任务状态需 byTaskRef', '缺 taskCount 或 byTaskRef[].byState；不拿消息数充当任务数')
+      chartNa(id, 'bd-data-stack-note', window.BD2Gap.reason('D6') + ' · 任务状态需 byTaskRef', '缺 taskCount 或 byTaskRef[].byState；不拿消息数充当任务数')
       if (badge) badge.hidden = false
       return
     }
@@ -126,7 +126,7 @@
       cats.push(roleOf(roles, line)); done.push(rec.done); prog.push(rec.progress)
       meta.push({ line: line, taskCount: isNum(l.taskCount) ? l.taskCount : null, total: isNum(l.total) ? l.total : null })
     })
-    if (!cats.length) { chartNa(id, 'bd-data-stack-note', '未采集 · byLine[].taskCount 为空', '契约派生未返回按线任务数；不显示 0'); return }
+    if (!cats.length) { chartNa(id, 'bd-data-stack-note', window.BD2Gap.reason('D8') + ' · byLine[].taskCount 为空', '契约派生未返回按线任务数；不显示 0'); return }
     var C = { ok: tone('--bd-ok', '#1A7F37'), info: tone('--bd-info', '#0969DA'), border: tone('--bd-border-strong', '#C9C4BA'), muted: tone('--bd-text-muted', '#5A6169') }
     var rotate = window.innerWidth < 720 ? 32 : 0
     chart(id, {
@@ -138,7 +138,7 @@
           var m = meta[ps[0].dataIndex] || {}
           var html = '<div><b>' + esc(ps[0].axisValue) + '</b></div>'
           ps.forEach(function (x) { html += '<div>' + x.marker + esc(x.seriesName) + '：' + fmtNum(x.value) + ' 个任务</div>' })
-          html += '<div>' + esc(m.line || '') + ' · 参与任务数 ' + (isNum(m.taskCount) ? fmtNum(m.taskCount) : '未采集') + ' · 消息 ' + (isNum(m.total) ? fmtNum(m.total) : '未采集') + ' 条</div>'
+          html += '<div>' + esc(m.line || '') + ' · 参与任务数 ' + (isNum(m.taskCount) ? fmtNum(m.taskCount) : window.BD2Gap.reason('D8')) + ' · 消息 ' + (isNum(m.total) ? fmtNum(m.total) : window.BD2Gap.reason('D8')) + ' 条</div>'
           return html
         }
       },
@@ -150,19 +150,19 @@
     })
     var sum = 0
     order.forEach(function (line) { var r = st.byLine[line]; if (r) sum += r.done + r.progress })
-    if (note) note.textContent = '采样时刻 ' + dt(data && data.generatedAt) + ' · 任务状态口径：按消息终态近似 · 非任务完成态（acked=完成、仍有未确认=进行中，byTaskRef[].byState 归并） · 阻塞/超时：未采集 · 按线之和 ' + fmtNum(sum) + ' > 任务总数 ' + fmtNum(lt.taskCount) + '（任务可跨线）'
-    if (badge) { badge.hidden = false; badge.textContent = '阻塞 / 超时：未采集' }
+    if (note) note.textContent = '采样时刻 ' + dt(data && data.generatedAt) + ' · 任务状态口径：按消息终态近似 · 非任务完成态（acked=完成、仍有未确认=进行中，byTaskRef[].byState 归并） · 阻塞/超时：' + window.BD2Gap.reason('D6') + ' · 按线之和 ' + fmtNum(sum) + ' > 任务总数 ' + fmtNum(lt.taskCount) + '（任务可跨线）'
+    if (badge) { badge.hidden = false; badge.textContent = '阻塞 / 超时：' + window.BD2Gap.reason('D6') }
   }
 
   function renderMsgLineChart(data) {
     var id = 'bd-data-chart-msgline'
     var note = byId('bd-data-msgline-note')
     var lines = (data && data.lineTasks && data.lineTasks.byLine) || []
-    if (!lines.length) { chartNa(id, 'bd-data-msgline-note', '未采集 · lineTasks.byLine 为空', '按线消息数未采集；不显示 0'); return }
+    if (!lines.length) { chartNa(id, 'bd-data-msgline-note', window.BD2Gap.reason('D8') + ' · lineTasks.byLine 为空', '按线消息数' + window.BD2Gap.reason('D8') + '；不显示 0'); return }
     var roles = lineRoles(data)
     var cats = [], vals = [], meta = []
     lines.forEach(function (l) { if (!isNum(l.total) || l.total <= 0) return; cats.push(roleOf(roles, l.line)); vals.push(l.total); meta.push(l) })
-    if (!cats.length) { chartNa(id, 'bd-data-msgline-note', '未采集 · byLine[].total 为空', '按线消息数未采集；不显示 0'); return }
+    if (!cats.length) { chartNa(id, 'bd-data-msgline-note', window.BD2Gap.reason('D8') + ' · byLine[].total 为空', '按线消息数' + window.BD2Gap.reason('D8') + '；不显示 0'); return }
     var L2 = tone('--bd-l2', '#0B6E82'), border = tone('--bd-border-strong', '#C9C4BA'), muted = tone('--bd-text-muted', '#5A6169')
     var rotate = window.innerWidth < 720 ? 32 : 0
     chart(id, {
@@ -183,7 +183,7 @@
     rows.sort(function (a, b) { return a.day < b.day ? -1 : (a.day > b.day ? 1 : 0) })
     var cutoff = cutoffDay(data && data.generatedAt)
     var shown = filterDays(rows, cutoff)
-    if (!shown.length) { chartNa(id, 'bd-data-msgday-note', '未采集 · 窗口内无按日数据', 'messages.byDay 为空或窗口内无数据；不显示 0'); return }
+    if (!shown.length) { chartNa(id, 'bd-data-msgday-note', window.BD2Gap.reason('D8') + ' · 窗口内无按日数据', 'messages.byDay 为空或窗口内无数据；不显示 0'); return }
     var L2 = tone('--bd-l2', '#0B6E82'), border = tone('--bd-border-strong', '#C9C4BA'), muted = tone('--bd-text-muted', '#5A6169')
     chart(id, {
       color: [L2],
@@ -202,14 +202,14 @@
     var id = 'bd-data-chart-tokenday'
     var note = byId('bd-data-tokenday-note')
     var t = metrics && metrics.tokens
-    if (!t) { chartNa(id, 'bd-data-tokenday-note', '未采集 · 需 team-metrics 快照', 'token 来自 team-metrics.json；文件缺失时接口 404，本图不显示 0'); return }
+    if (!t) { chartNa(id, 'bd-data-tokenday-note', window.BD2Gap.reason('D7') + ' · 需 team-metrics 快照', 'token 来自 team-metrics.json；文件缺失时接口 404，本图不显示 0'); return }
     var per = t.perDay || []
     var rows = [], outMap = {}
     ;(t.perDayOutput || []).forEach(function (r) { var d = r.date || r.day; if (d) outMap[d] = isNum(r.tokens) ? r.tokens : null })
     per.forEach(function (r) { var day = r.date || r.day; if (day && isNum(r.tokens)) rows.push({ day: day, v: r.tokens, out: outMap[day] == null ? null : outMap[day] }) })
     var cutoff = cutoffDay((data && data.generatedAt) || (metrics && metrics.generatedAt))
     var shown = filterDays(rows, cutoff)
-    if (!shown.length) { chartNa(id, 'bd-data-tokenday-note', '未采集 · 窗口内无 token 采样', 'tokens.perDay 为空或窗口内无数据；不显示 0'); return }
+    if (!shown.length) { chartNa(id, 'bd-data-tokenday-note', window.BD2Gap.reason('D3') + ' · 窗口内无 token 采样', 'tokens.perDay 为空或窗口内无数据；不显示 0'); return }
     var border = tone('--bd-border-strong', '#C9C4BA'), muted = tone('--bd-text-muted', '#5A6169'), info = tone('--bd-info', '#0969DA'), ok = tone('--bd-ok', '#1A7F37')
     chart(id, {
       color: [info, ok],
@@ -230,7 +230,7 @@
     var id = 'bd-data-chart-costline'
     var note = byId('bd-data-costline-note')
     var t = metrics && metrics.tokens
-    if (!t) { chartNa(id, 'bd-data-costline-note', '未采集 · 需 team-metrics 快照', '按线 token 来自 team-metrics.json；文件缺失时 404，本图不显示 0'); return }
+    if (!t) { chartNa(id, 'bd-data-costline-note', window.BD2Gap.reason('D7') + ' · 需 team-metrics 快照', '按线 token 来自 team-metrics.json；文件缺失时 404，本图不显示 0'); return }
     var roles = lineRoles(data)
     var cats = [], vals = [], meta = [], seen = {}
     ;(t.byLine || []).forEach(function (l) {
@@ -239,7 +239,7 @@
       seen[l.line] = true
       cats.push(roleOf(roles, l.line)); vals.push(Math.round(v / 100) / 10); meta.push({ line: l.line, raw: v, estimated: !isNum(l.today) })
     })
-    if (!cats.length) { chartNa(id, 'bd-data-costline-note', '未采集 · tokens.byLine 为空', '按线 token 未采集；不显示 0'); return }
+    if (!cats.length) { chartNa(id, 'bd-data-costline-note', window.BD2Gap.reason('D3') + ' · tokens.byLine 为空', '按线 token ' + window.BD2Gap.reason('D3') + '；不显示 0'); return }
     var L2 = tone('--bd-l2', '#0B6E82'), border = tone('--bd-border-strong', '#C9C4BA'), muted = tone('--bd-text-muted', '#5A6169')
     var rotate = window.innerWidth < 720 ? 32 : 0
     chart(id, {
@@ -253,7 +253,7 @@
     })
     var missing = []
     ;((data && data.lines) || []).forEach(function (l) { if (!seen[l.label]) missing.push(roleOf(roles, l.label)) })
-    if (note) note.textContent = '估算 · 非计费 · 快照时刻 ' + dt(metrics.generatedAt) + ' · 口径：tokens.byLine[].today / 1000（k）· 快照 · 非实时' + (missing.length ? ' · 未采集线：' + missing.join('、') + '（metrics 无采样）' : '')
+    if (note) note.textContent = '估算 · 非计费 · 快照时刻 ' + dt(metrics.generatedAt) + ' · 口径：tokens.byLine[].today / 1000（k）· 快照 · 非实时' + (missing.length ? ' · ' + window.BD2Gap.reason('D8') + '线：' + missing.join('、') + '（metrics 无采样）' : '')
   }
 
   function updateWindowNote(data, metrics) {
@@ -270,9 +270,9 @@
     var liveAt = data && data.generatedAt
     var mAt = metrics && metrics.generatedAt
     var parts = ['数据时刻 ' + dt(liveAt) + '（live 快照）']
-    if (isNum(mAt)) parts.push('token 采样时刻 ' + dt(mAt) + '（team-metrics 快照 · 非实时）'); else parts.push('token 采样时刻 未采集（team-metrics 快照缺失）')
+    if (isNum(mAt)) parts.push('token 采样时刻 ' + dt(mAt) + '（team-metrics 快照 · 非实时）'); else parts.push('token 采样时刻 ' + window.BD2Gap.reason('D3') + '（team-metrics 快照缺失）')
     parts.push('口径：任务数=distinct taskRef；消息数单列；token=session 级估算（非计费）')
-    parts.push('缺失字段显示「未采集」，不显示 0')
+    parts.push('缺失字段显示「' + window.BD2Gap.reason('D8') + '」，不显示 0')
     el.textContent = parts.join(' · ')
   }
   function syncWindowButtons() {

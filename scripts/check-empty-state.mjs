@@ -1,0 +1,381 @@
+#!/usr/bin/env node
+/**
+ * scripts/check-empty-state.mjs — 0.14.3 空态判据
+ * 判据版本：CRITERIA-0.14.3.md v1.1 冻结 2026-11-25T02:25:00，md5 eadd16804d8ac3cf78e2afdc395e0f59，434 行 / 19 条
+ * 块清单：criteria/empty-state-blocks.json md5 4977d6d568523151497ae1c747309a0a
+ *
+ * P1 已接线：E1.1 / E1.2(含 selftest) / E1.3 / E1.4 / E2.1 / E2.2 / E4 / E7.1–E7.5
+ * 未接线（后续批次，打印 SKIP 并注明批次，不计 PASS）：E3 顶部总述(P2) / E5 读取失败注入(P4) / E6 0≠未采集(P3)
+ *
+ * 用法：
+ *   node scripts/check-empty-state.mjs .
+ *   node scripts/check-empty-state.mjs . --only=E1,E2
+ *   node scripts/check-empty-state.mjs . --selftest
+ *   node scripts/check-empty-state.mjs . --viewport=390 --touch
+ */
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { LineStore } from '../lib/store.js'
+import { startBoardServer } from '../lib/board-server.js'
+import { guardArgs } from './lib/args-guard.mjs'
+
+const argv = guardArgs({
+  script: 'check-empty-state.mjs',
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json'],
+  description: '空态判据 E1/E2/E4/E7（0.14.3 契约 CRITERIA-0.14.3 v1.1，md5 eadd1680）',
+  examples: [
+    'node scripts/check-empty-state.mjs',
+    'node scripts/check-empty-state.mjs --only E1.1,E2.1',
+    'node scripts/check-empty-state.mjs --selftest',
+    'node scripts/check-empty-state.mjs --viewport 390 --touch'
+  ],
+  argHelp: {
+    '--repo': '仓库根目录（默认当前工作目录；args-guard 不接受位置参数，故用 --repo <path>）',
+    '--only': '逗号分隔判据编号，如 E1.1,E2,E7',
+    '--selftest': '只跑 E1.2 切段解析自测',
+    '--viewport': '视口宽度，默认 1440（触屏用 390）',
+    '--touch': '启用 touch 模拟',
+    '--json': '输出机器可读汇总'
+  }
+})
+
+// 白名单词与 D1–D11 映射的事实源见下方（repo 解析完成后再加载）criteria/empty-state-reasons.json
+// 档位不是判据维度（v1.4 已删「C 档」分类名）：仅用于 E1.3 期望要素数，A=三段、B=两段
+const GRADE = { D1: 'A', D2: 'B', D3: 'A', D4: 'B', D5: 'A', D6: 'B', D7: 'B', D8: 'A', D9: 'B', D10: 'B', D11: 'A' }
+const ID_RE = /^D(?:[1-9]|1[01])$/
+
+const val = (flag) => { const i = argv.indexOf(flag); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null }
+const repoArg = val('--repo') || ''
+const repo = resolve(repoArg || '.')
+const onlyRaw = val('--only') || ''
+const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
+const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
+const viewport = Number(val('--viewport') || 1440)
+
+// 判据 v1.5 §13/§14：词表与 D1–D11 映射的唯一事实源是 criteria/empty-state-reasons.json（脚本里不维护第二份）
+const REASONS_FILE = join(repo, 'criteria/empty-state-reasons.json')
+if (!existsSync(REASONS_FILE)) {
+  console.log('FAIL 找不到 criteria/empty-state-reasons.json（判据 v1.5 的唯一事实源）')
+  process.exit(1)
+}
+// 块清单（判据 E3.2 分母；所有者=QA，本仓只放原样副本，dev 不得改内容）
+const BLOCKS_FILE = join(repo, 'criteria/empty-state-blocks.json')
+if (!existsSync(BLOCKS_FILE)) {
+  console.log('FAIL 找不到 criteria/empty-state-blocks.json（判据 E3.2 分母，QA 冻结版）')
+  process.exit(1)
+}
+const blocksRaw = readFileSync(BLOCKS_FILE)
+const BLOCKS_MD5 = createHash('md5').update(blocksRaw).digest('hex')
+const BLOCKS_DOC = JSON.parse(String(blocksRaw))
+const reasonsRaw = readFileSync(REASONS_FILE)
+const REASONS_DOC = JSON.parse(String(reasonsRaw))
+const REASONS = REASONS_DOC.whitelist
+const REASON_MAP = REASONS_DOC.mapping
+const REASONS_SHA = createHash('sha256').update(reasonsRaw).digest('hex')
+const WHITELIST_RE = new RegExp(REASONS.join('|'))
+const useTouch = argv.includes('--touch') || viewport <= 480
+const jsonOut = argv.includes('--json')
+const selftestOnly = argv.includes('--selftest')
+
+/**
+ * E1.2 切段（判据 v1.1 语义，未变）：按前两个「 · 」切，其余整体作第三段（尾段允许含中点）。
+ *   'a · b'       -> ['a','b']              2 段
+ *   'a · b · c'   -> ['a','b','c']          3 段
+ *   'a · b · c · d' -> ['a','b','c · d']    3 段（尾段含中点，不得切成 4 段）
+ */
+function splitSegments (text) {
+  const raw = String(text == null ? '' : text)
+  const first = raw.indexOf(' · ')
+  if (first < 0) return [raw]
+  const second = raw.indexOf(' · ', first + 3)
+  if (second < 0) return [raw.slice(0, first), raw.slice(first + 3)]
+  return [raw.slice(0, first), raw.slice(first + 3, second), raw.slice(second + 3)]
+}
+
+// R7：样例期望值的唯一事实源就是这张表（判据正文不再重抄数字，避免两处漂移）
+const SELFTEST_CASES = [
+  { text: '未采集（快照过期 · 最近更新 2026-11-20）', expect: 2, segs: ['未采集（快照过期', '最近更新 2026-11-20）'], why: 'D5 括号内 1 个中点 -> 2 段，不得切成 4 段' },
+  { text: 'agent 实例未采集 · D2：官方未提供（members[] 只有 lead）', expect: 2, segs: ['agent 实例未采集', 'D2：官方未提供（members[] 只有 lead）'], why: 'B 档 1 个中点 -> 2 段' },
+  { text: '成员级 token 未采集 · D3：官方未提供 · DSH 出投影后显示真实值', expect: 3, why: 'A 档 2 个中点 -> 3 段' },
+  { text: 'L3 任务未采集 · D5：快照过期（最近更新 · 2026-11-20） · 官方补 L3 后显示', expect: 3, segs: ['L3 任务未采集', 'D5：快照过期（最近更新', '2026-11-20） · 官方补 L3 后显示'], why: '判据 v1.2 反例：3 个中点，裸 split 得 4 段，按规则得 3 段' },
+  { text: 'a · b · c · d', expect: 3, segs: ['a', 'b', 'c · d'], why: '尾段允许含中点 -> 3 段' }
+]
+
+function runSelftest () {
+  const samples = SELFTEST_CASES
+  let bad = 0
+  for (const s of samples) {
+    const segs = splitSegments(s.text)
+    const got = segs.length
+    // 只数段数会被「永远返回 3 段空串」的退化实现骗过，故同时比对段内容（E1.2 反向用例 R1.2b）
+    const sameContent = Array.isArray(s.segs) ? JSON.stringify(segs) === JSON.stringify(s.segs) : true
+    const pass = got === s.expect && sameContent
+    if (!pass) bad += 1
+    console.log((pass ? 'PASS ' : 'FAIL ') + 'E1.2 selftest 切段=' + got + ' 期望=' + s.expect + ' 样本「' + s.text.slice(0, 30) + '」' + (s.why ? '（' + s.why + '）' : ''))
+  }
+  console.log('E1.2 selftest: ' + (bad ? 'FAIL (' + bad + ')' : 'PASS (' + samples.length + ' 样本)'))
+  return bad === 0
+}
+
+if (selftestOnly) process.exit(runSelftest() ? 0 : 1)
+
+const chrome = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean).find((p) => existsSync(p))
+if (!chrome) {
+  console.log('EMPTY_STATE: SKIP (找不到 Chrome；请设 CHROME_PATH)')
+  process.exit(0)
+}
+if (!existsSync(join(repo, 'web/vendor/board2-gap.js'))) {
+  console.log('FAIL 找不到 web/vendor/board2-gap.js（请在仓库根运行，或用第一个参数指仓库）')
+  process.exit(1)
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'agent-lines-empty-state-'))
+const teamRoot = join(dir, 'team')
+mkdirSync(teamRoot, { recursive: true })
+writeFileSync(join(teamRoot, 'TEAM.md'), ['# 团队目标', '', '## 团队目标', '写一部小说', '## 简介', '小说团', '## 计划节奏', '日更'].join(String.fromCharCode(10)))
+writeFileSync(join(teamRoot, 'registry.json'), JSON.stringify({ version: 1, lines: [] }))
+const dbPath = join(dir, 'lines.db')
+const store = new LineStore(dbPath)
+for (const label of ['manager', 'writer', 'editor']) {
+  store.acquire({ agentId: 'agent-deepseek', line: label, sessionId: 'sess-' + label, instanceId: 'inst', ttlMs: 600000, role: label })
+}
+store.send({ agentId: 'agent-deepseek', fromLine: 'manager', to: 'writer', text: '空态门禁用例：写第一章', kind: 'task', taskRef: 'T-ES' })
+store.close()
+writeFileSync(join(dir, 'team-board.json'), JSON.stringify({ schemaVersion: 1, protocolVersion: '0.4', available: true, manager: { line: 'manager', sessionId: 'sess-manager', role: 'lead' }, generatedAt: Date.now(), tasks: [], members: [] }))
+
+const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true })
+const port = 9400 + Math.floor(Math.random() * 400)
+const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=' + viewport + ',1000', '--remote-debugging-port=' + String(port), '--user-data-dir=' + join(dir, 'chrome-profile'), 'about:blank'], { stdio: 'ignore' })
+
+const failures = []
+const skips = []
+let checks = 0
+const check = (name, pass, detail) => { checks += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+const skip = (name, why) => { skips.push(name + '（' + why + '）'); console.log('SKIP ' + name + '  ' + why) }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const COLLECT = [
+  "(function () {",
+  "  var out = []",
+  "  Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable')).forEach(function (n) {",
+  "    var cs = getComputedStyle(n)",
+  "    var box = n.getBoundingClientRect()",
+  "    var cid = n.getAttribute('aria-controls')",
+  "    var det = cid ? document.getElementById(cid) : null",
+  "    var dbox = det ? det.getBoundingClientRect() : null",
+  "    var dcs = det ? getComputedStyle(det) : null",
+  "    out.push({",
+  "      tag: n.tagName.toLowerCase(),",
+  "      id: n.getAttribute('data-unavailable'),",
+  "      reason: n.getAttribute('data-reason'),",
+  "      text: (n.textContent || '').trim(),",
+  "      title: n.getAttribute('title') || '',",
+  "      expanded: n.getAttribute('aria-expanded'),",
+  "      controls: cid,",
+  "      detail: det ? (det.textContent || '').trim() : null,",
+  "      detailVisible: det ? !(det.hasAttribute('hidden') || dcs.display === 'none') : null,",
+  "      detailBox: dbox ? [Math.round(dbox.width), Math.round(dbox.height)] : null,",
+  "      box: [Math.round(box.width), Math.round(box.height)],",
+  "      hiddenAncestor: (function () { var e = n; while (e && e.nodeType === 1) { var st = getComputedStyle(e); if (st.display === 'none' || e.hasAttribute('hidden')) return true; e = e.parentElement } return false })(),",
+  "      overflow: cs.textOverflow,",
+  "      clamp: String(cs.webkitLineClamp || 'none')",
+  "    })",
+  "  })",
+  "  return JSON.stringify(out)",
+  "})()"
+].join(String.fromCharCode(10))
+
+const BARE = [
+  "(function () {",
+  "  var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null)",
+  "  var hits = []",
+  "  while (w.nextNode()) {",
+  "    var t = w.currentNode.nodeValue || ''",
+  "    if (t.indexOf('未采集') < 0) continue",
+  "    var p = w.currentNode.parentElement",
+  "    if (!p) continue",
+  "    if (p.closest('.bd-unavailable') || p.closest('.bd-gap-detail')) continue",
+  "    if (p.closest('[hidden]')) continue",
+  "    var st = getComputedStyle(p)",
+  "    if (st.display === 'none' || st.visibility === 'hidden') continue",
+  "    hits.push(t.trim().slice(0, 30))",
+  "  }",
+  "  return JSON.stringify({ n: hits.length, sample: hits.slice(0, 2) })",
+  "})()"
+].join('\n')
+
+let ws
+try {
+  let version = null
+  for (let i = 0; i < 80; i++) {
+    try { const r = await fetch('http://127.0.0.1:' + port + '/json/version'); if (r.ok) { version = await r.json(); break } } catch {}
+    await sleep(250)
+  }
+  if (!version) throw new Error('Chrome 未启动')
+  const tab = await (await fetch('http://127.0.0.1:' + port + '/json/new?url=about:blank', { method: 'PUT' })).json()
+  ws = new WebSocket(tab.webSocketDebuggerUrl)
+  const pending = new Map()
+  let nextId = 0
+  const exceptions = []
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data)
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id) } else if (msg.method === 'Runtime.exceptionThrown') exceptions.push(msg)
+  }
+  await new Promise((res2, rej) => { ws.onopen = res2; ws.onerror = rej })
+  const send = (method, params = {}) => new Promise((res2) => { const id = ++nextId; pending.set(id, res2); ws.send(JSON.stringify({ id, method, params })) })
+  await send('Page.enable')
+  await send('Runtime.enable')
+  await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: 1000, deviceScaleFactor: 1, mobile: viewport <= 480 })
+  if (useTouch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  const evaluate = async (expression) => {
+    const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    return result.result && result.result.result ? result.result.result.value : null
+  }
+  const waitFor = async (expr, tries = 60, ms = 200) => {
+    for (let i = 0; i < tries; i++) { if (await evaluate(expr).catch(() => false) === true) return true; await sleep(ms) }
+    return false
+  }
+  const openPage = async (path) => {
+    await send('Page.navigate', { url: url + path })
+    await waitFor('document.readyState === "complete" && !!document.querySelector(".bd-unavailable")', 80, 250)
+    await sleep(600)
+    return JSON.parse(String(await evaluate(COLLECT)))
+  }
+
+  // 事实源锚点（QA 骨架预留位）：判定行必须能看到这两个 md5，便于对上「当时按哪版跑」
+  console.log('事实源 criteria/empty-state-blocks.json md5=' + BLOCKS_MD5 + '（所有者=QA，本仓原样副本）')
+  console.log('事实源 criteria/empty-state-reasons.json md5=' + createHash('md5').update(reasonsRaw).digest('hex') + '（所有者=QA，词表 6 词）')
+
+  if (want('E1.2')) { if (!runSelftest()) failures.push('E1.2 selftest') }
+
+  if (want('E1.1')) {
+    // 词表对账：board2-gap.js 内嵌的 REASONS / Dn 映射必须与 reasons.json 一致（唯一事实源原则 R7）
+    const gapSrc = readFileSync(join(repo, 'web/vendor/board2-gap.js'), 'utf8')
+    const rsStart = gapSrc.indexOf('var REASONS = [')
+    const rsEnd = rsStart < 0 ? -1 : gapSrc.indexOf(']', rsStart)
+    const embedded = rsStart < 0 || rsEnd < 0 ? '' : gapSrc.slice(rsStart + 'var REASONS = ['.length, rsEnd)
+    const embeddedWords = embedded.split(',').map((x) => x.trim().split("'").join('')).filter(Boolean)
+    const sameWords = JSON.stringify(embeddedWords) === JSON.stringify(REASONS)
+    const badMap = []
+    for (const [id, spec] of Object.entries(REASON_MAP)) {
+      const at = gapSrc.indexOf(id + ': {')
+      const chunk = at < 0 ? '' : gapSrc.slice(at, at + 160)
+      if (!(chunk.includes("reason: '" + spec.reason + "'") && chunk.includes("kind: '" + spec.suffix + "'"))) badMap.push(id)
+    }
+    check('E1.1 词表对账 board2-gap.js ↔ reasons.json（' + REASONS.length + ' 词 + ' + Object.keys(REASON_MAP).length + ' 条映射）', sameWords && badMap.length === 0, 'words=' + (sameWords ? 'ok' : JSON.stringify(embeddedWords)) + ' badMap=' + badMap.join(',') + ' sha256=' + REASONS_SHA.slice(0, 12))
+  }
+
+  const pages = [
+    { page: 'overview', path: '/' },
+    { page: 'tasks', path: '/?view=tasks' },
+    { page: 'workitem', path: '/workitem?id=wi-demo-1' },
+    { page: 'member', path: '/member?id=writer' }
+  ]
+  let allNodes = 0
+  const bareCounts = []
+  for (const p of pages) {
+    const nodes = await openPage(p.path)
+    allNodes += nodes.length
+    if (!nodes.length) { check('E1.1 ' + p.page + ' 存在未采集节点', false, 'nodes=0（页面未渲染或选择器失效）'); continue }
+    if (want('E1.1')) {
+      // 值域依据 = reasons.json 的 whitelist + mapping（v1.5 §13/§14），不是脚本里另写一份
+      const bad = nodes.filter((n) => {
+        const id = String(n.id || '')
+        if (!ID_RE.test(id) || !REASONS.includes(String(n.reason || ''))) return true
+        const spec = REASON_MAP[id]
+        return !spec || spec.reason !== n.reason
+      })
+      check('E1.1 ' + p.page + ' 每处未采集带 data-unavailable + data-reason（值域=reasons.json）', bad.length === 0, 'nodes=' + nodes.length + ' bad=' + bad.length + (bad[0] ? ' 首例=' + bad[0].id + '/' + bad[0].reason : ''))
+    }
+    if (want('E1.3')) {
+      const bad = nodes.filter((n) => {
+        const seg = splitSegments(n.text)
+        const grade = GRADE[n.id] || 'B'
+        const hasThird = n.detail && WHITELIST_RE.test(n.detail)
+        return grade === 'A' ? seg.length < 2 && !hasThird : seg.length < 2
+      })
+      check('E1.3 ' + p.page + ' A 档三要素 / B 档两要素', bad.length === 0, 'bad=' + bad.length + (bad[0] ? ' 首例=' + bad[0].id : ''))
+    }
+    if (want('E1.4')) {
+      const bad = nodes.filter((n) => /同类|见上|同上/.test(n.text + (n.detail || '')))
+      check('E1.4 ' + p.page + ' 无「同类/见上/同上」', bad.length === 0, 'bad=' + bad.length)
+    }
+    if (want('E2')) {
+      // 标记词 = 可见文本前缀的「未采集 | 未接入」；data-reason 的白名单词「该字段未接入」不算标记词（E2 与 §13 的 D8 取值冲突，按 Lead 裁定口径实现）
+      // 标记词落在首段（现象段）里：首段含「未接入」判 未接入，含「未采集」判 未采集；白名单原因「该字段未接入」在第二段之后，不计
+      const markOf = (t) => { const head = String(t || '').split(' · ')[0]; if (head.indexOf('未接入') >= 0) return '未接入'; if (head.indexOf('未采集') >= 0) return '未采集'; return '' }
+      // 标记词期望 = reasons.json mapping[<D>].suffix（D1/D11=未接入，D2–D10=未采集）
+      const badE21 = nodes.filter((n) => markOf(n.text) !== (REASON_MAP[n.id] ? REASON_MAP[n.id].suffix : '未采集'))
+      check('E2.1 ' + p.page + ' D1 标记词=未接入，其余=未采集', badE21.length === 0, 'bad=' + badE21.length + (badE21[0] ? ' 首例=' + badE21[0].id + ' mark=' + markOf(badE21[0].text) : ''))
+      const badE22 = nodes.filter((n) => markOf(n.text) === '未采集' && /未接入/.test(String(n.text || '').split(' · ')[0]))
+      check('E2.2 ' + p.page + ' 两词不同句（标记词与详情行不混用）', badE22.length === 0, 'bad=' + badE22.length)
+    }
+    if (want('E1.5')) {
+      // E1.5：裸「未采集」——不在 .bd-unavailable / .bd-gap-detail 里的可见文本节点必须为 0（0.14.2 的 145 处即此类）
+      const bare = JSON.parse(String(await evaluate(BARE)))
+      bareCounts.push(p.page + '=' + bare.n)
+      check('E1.5 ' + p.page + ' 裸「未采集」文本节点=0', bare.n === 0, 'bare=' + bare.n + (bare.sample && bare.sample.length ? ' 例=' + JSON.stringify(bare.sample) : ''))
+    }
+    if (want('E4')) {
+      const hit = await evaluate('(function(){var t=document.body.innerText||"";return /暂无数据|敬请期待|数据同步中/.test(t)})()')
+      check('E4 ' + p.page + ' 禁用词零命中（运行时）', hit === false, 'hit=' + hit)
+    }
+    if (want('E7')) {
+      const shortOnes = nodes.filter((n) => !WHITELIST_RE.test(n.text))
+      if (shortOnes.length) {
+        await evaluate("(function(){Array.prototype.slice.call(document.querySelectorAll('button.bd-unavailable')).forEach(function(b){if(b.getAttribute('aria-expanded')===String.fromCharCode(102,97,108,115,101))b.click()});return true})()")
+        await sleep(250)
+        const after = JSON.parse(String(await evaluate(COLLECT)))
+        // 短形判定按「展开前后可见文本是否含白名单原因词」区分（同一 D 编号可能出现多次，不能只按 id 匹配）
+        const isShort = (n) => !WHITELIST_RE.test(n.text) && n.box[0] > 0 && n.box[1] > 0
+        // 可见性自证：零尺寸节点必须在隐藏祖先里（否则是「渲染了但看不见」，同样算红）
+        const ghost = after.filter((n) => (n.box[0] === 0 || n.box[1] === 0) && !n.hiddenAncestor)
+        check('E7.0 ' + p.page + ' 零尺寸节点均在隐藏容器内', ghost.length === 0, 'ghost=' + ghost.length + (ghost[0] ? ' 首例=' + ghost[0].id : ''))
+        const badExpand = after.filter((n) => isShort(n) && (n.tag !== 'button' || n.expanded === null || !n.controls || !n.detailBox || n.detailBox[0] <= 0 || n.detailBox[1] <= 0))
+        check('E7.2 ' + p.page + ' 短形可展开且详情可见', badExpand.length === 0, 'short=' + shortOnes.length + ' bad=' + badExpand.length + (badExpand[0] ? ' 首例=' + badExpand[0].id : ''))
+        const titleOnly = after.filter((n) => isShort(n) && n.title && (!n.detail || !n.detailBox || n.detailBox[0] <= 0))
+        check('E7.3 ' + p.page + ' 原因不只在 title', titleOnly.length === 0, 'bad=' + titleOnly.length)
+        const badLen = after.filter((n) => isShort(n) && (Array.from(n.text).length > 8 || (n.detail && Array.from(n.detail).length > 48) || /ellipsis/.test(n.overflow) || n.clamp !== 'none'))
+        check('E7.4 ' + p.page + ' 行内<=8字 详情<=48字 禁 ellipsis/clamp', badLen.length === 0, 'bad=' + badLen.length + (badLen[0] ? ' 首例=' + JSON.stringify({ t: badLen[0].text, d: (badLen[0].detail || '').length, o: badLen[0].overflow, c: badLen[0].clamp }) : ''))
+        const badBox = after.filter((n) => isShort(n) && (n.box[0] < 24 || n.box[1] < 24))
+        check('E7.5 ' + p.page + ' 命中区>=24x24', badBox.length === 0, 'bad=' + badBox.length + (badBox[0] ? ' 首例=' + JSON.stringify(badBox[0].box) : ''))
+      } else {
+        check('E7.2 ' + p.page + ' 短形可展开且详情可见', true, 'short=0（全部含白名单词，E7.1 免控件）')
+      }
+      const visible = nodes.filter((n) => WHITELIST_RE.test(n.text))
+      check('E7.1 ' + p.page + ' 原因可见（含白名单词）', visible.length + shortOnes.length === nodes.length, 'visible=' + visible.length + ' short=' + shortOnes.length)
+    }
+  }
+  check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
+
+  if (want('E4')) {
+    const srcs = ['web/board.html', 'web/workitem.html', 'web/member.html', 'web/vendor/board2-core.js', 'web/vendor/board2-data.js', 'web/vendor/board2-cost.js', 'web/vendor/board2-gap.js']
+    const hits = []
+    for (const f of srcs) {
+      const text = readFileSync(join(repo, f), 'utf8')
+      const m = text.match(/暂无数据|敬请期待|数据同步中/g)
+      if (m) hits.push(f + '=' + m.length)
+    }
+    check('E4 源码禁用词零命中', hits.length === 0, hits.join(','))
+  }
+
+  if (want('E3')) {
+    const perPage = ['overview', 'tasks', 'workitem', 'member'].map((k) => k + '=' + (Array.isArray(BLOCKS_DOC[k]) ? BLOCKS_DOC[k].length : '?')).join(' / ')
+    skip('E3 顶部总述', 'P2 批次接线（banner + 分母）；块清单 md5=' + BLOCKS_MD5 + '；分母 ' + perPage)
+  }
+  if (want('E5')) skip('E5 读取失败注入', 'P4 批次接线（--inject=live503）')
+  if (want('E6')) skip('E6 0≠未采集', 'P3 批次接线（按块清单 source=absent/present 断言）')
+
+  console.log('')
+  console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
+  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + (skips.length ? '  skip=' + skips.length : ''))
+  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips }))
+  process.exitCode = failures.length ? 1 : 0
+} finally {
+  try { if (ws) ws.close() } catch {}
+  try { chromeProc.kill() } catch {}
+  try { await server.close() } catch {}
+}

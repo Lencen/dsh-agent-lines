@@ -1,0 +1,128 @@
+/* board2-gap.js — 0.14.3 空态可解释
+ * 实现依据：CRITERIA-0.14.3.md v1.5（冻结 2026-11-25T02:36:00，19 条）
+ * 唯一事实源：criteria/empty-state-reasons.json（6 词 + D1–D11 映射，md5 9d69e98530a106d3e8a9efe5aa485a3b）
+ *
+ * 白名单词固定 6 个，不得扩充：
+ *   本线无此类数据 | 快照过期 | 快照缺失 | 官方未提供 | 契约未实现 | 该字段未接入
+ * D 编号 -> 白名单词映射以 empty-state-reasons.json 为准（D5=快照过期「有快照但旧」，D7=快照缺失「根本没有」）。
+ *
+ * 三档（E1.3）：
+ *   A 档（D1/D3/D5/D8）：{项目名}未采集 · Dn：{原因} · {补法}   三段全可见 -> E7.1 免控件
+ *   B 档（D2/D4/D7）   ：{项目名}未采集 · Dn：{原因}            ③ 省略
+ *   C 档（同页同因第 2 处起）：button「未采集 · Dn」+ 可见 [data-gap-detail]（触屏点按展开）
+ *   D 档（读取失败）：不属本模块，走 .bd-error-banner（E5）
+ *
+ * 静态模板写法：<span data-gap="D2" data-gap-label="agent id"></span>，加载时由 fill() 就地替换。
+ */
+(function () {
+  'use strict'
+  // 与 criteria/empty-state-reasons.json 的 whitelist 逐项一致（门禁会对账，别只改这里）
+  var REASONS = ['本线无此类数据', '快照过期', '快照缺失', '官方未提供', '契约未实现', '该字段未接入']
+  var GAPS = {
+    D1: { kind: '未接入', reason: '契约未实现', grade: 'A', fix: 'work-items 契约落地后本区显示真实任务' },
+    D2: { kind: '未采集', reason: '官方未提供', grade: 'B', fix: '官方 members[] 给出 line 归属后显示实例数' },
+    D3: { kind: '未采集', reason: '官方未提供', grade: 'A', fix: 'DSH 出成员级 token 投影后显示真实值' },
+    D4: { kind: '未采集', reason: '官方未提供', grade: 'B', fix: '事件流补齐时长与并行语义后显示真实值' },
+    D5: { kind: '未采集', reason: '快照过期', grade: 'A', fix: '官方 tasks 快照刷新后显示 L3 计数' },
+    D6: { kind: '未采集', reason: '官方未提供', grade: 'B', fix: '任务终态字段落地后显示完成与取消' },
+    D7: { kind: '未采集', reason: '快照缺失', grade: 'B', fix: '104 快照 fixture 补齐后显示对照' },
+    D8: { kind: '未采集', reason: '该字段未接入', grade: 'A', fix: '字段接入后本区显示精确值' },
+    D9: { kind: '未采集', reason: '本线无此类数据', grade: 'B', fix: 'legacy 板仅供人工参照，不在本视图' },
+    D10: { kind: '未采集', reason: '契约未实现', grade: 'B', fix: '判据编号中心登记后显示唯一编号' },
+    D11: { kind: '未接入', reason: '契约未实现', grade: 'A', fix: '平台补审批 API 后列出审批人/时刻/结论' }
+  }
+  var seq = 0
+  function esc (v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+    })
+  }
+  function spec (id) {
+    var g = GAPS[id]
+    if (!g) throw new Error('BD2Gap: 未登记的缺口编号 ' + id)
+    return g
+  }
+  function attrs (id, g, extra) {
+    return ' class="bd-unavailable' + (extra && extra.cls ? ' ' + extra.cls : '') + '"' +
+      ' data-unavailable="' + id + '" data-reason="' + esc(g.reason) + '"'
+  }
+  /** A 档：三段全可见（①项目名 ②Dn：原因 ③补法） */
+  function a (id, label, fix) {
+    var g = spec(id)
+    var text = label + g.kind + ' · ' + id + '：' + g.reason + ' · ' + (fix || g.fix)
+    return '<span' + attrs(id, g) + '>' + esc(text) + '</span>'
+  }
+  /** B 档：两段（③ 省略） */
+  function b (id, label) {
+    var g = spec(id)
+    var text = label + g.kind + ' · ' + id + '：' + g.reason
+    return '<span' + attrs(id, g) + '>' + esc(text) + '</span>'
+  }
+  /** C 档：行内短形 button（可见 ≤8 字）+ 可见详情节点 */
+  function c (id, label, fix) {
+    var g = spec(id)
+    seq += 1
+    var did = 'gap-' + id + '-' + seq
+    var short = g.kind + ' · ' + id
+    var full = label + g.kind + ' · ' + id + '：' + g.reason + ' · ' + (fix || g.fix)
+    // E7.4：详情行 <=48 字。超长时退为两段（③ 省略），不用 CSS 截断（禁 ellipsis/clamp）
+    if (Array.from(full).length > 48) full = label + g.kind + ' · ' + id + '：' + g.reason
+    return '<button type="button"' + attrs(id, g) + ' aria-expanded="false" aria-controls="' + did + '"' +
+      ' aria-describedby="' + did + '" title="' + esc(g.reason) + '">' + esc(short) + '</button>' +
+      '<span class="bd-gap-detail" id="' + did + '" data-gap-detail hidden>' + esc(full) + '</span>'
+  }
+  var seen = {}
+  /** 自动按档位：opts.short=true 强制 C 档；同页同因第 2 处起自动降为 C 档（E1.3/E7.2）；否则 A/B 档内联 */
+  function auto (id, label, opts) {
+    var g = spec(id)
+    var o = opts || {}
+    var hit = (seen[id] = (seen[id] || 0) + 1)
+    if (o.short === true || (o.short !== false && hit >= 2)) return c(id, label, o.fix)
+    return g.grade === 'A' ? a(id, label, o.fix) : b(id, label)
+  }
+  function reason (id) { return spec(id).reason }
+  function kind (id) { return spec(id).kind }
+  function grade (id) { return spec(id).grade }
+  /**
+   * 把模板里的 <span data-gap="D2" data-gap-label="agent id"> 就地替换成上面三种形态之一。
+   * 属性：data-gap 必填；data-gap-label 项目名；data-gap-short="1" 走 C 档；data-gap-fix 覆盖 ③。
+   */
+  function fill (root) {
+    var host = root || document
+    if (!host.querySelectorAll) return 0
+    var nodes = Array.prototype.slice.call(host.querySelectorAll('[data-gap]'))
+    var n = 0
+    nodes.forEach(function (el) {
+      var id = el.getAttribute('data-gap')
+      var label = el.getAttribute('data-gap-label') || ''
+      var short = el.getAttribute('data-gap-short') === '1'
+      var fix = el.getAttribute('data-gap-fix') || undefined
+      el.outerHTML = auto(id, label, { short: short, fix: fix })
+      n += 1
+    })
+    return n
+  }
+  function attach (root) {
+    var host = root || document
+    if (host.__bdGapBound) return
+    host.__bdGapBound = true
+    host.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('button.bd-unavailable[aria-expanded]') : null
+      if (!btn) return
+      e.preventDefault()
+      var cid = btn.getAttribute('aria-controls')
+      var node = cid ? document.getElementById(cid) : null
+      var open = btn.getAttribute('aria-expanded') === 'true'
+      btn.setAttribute('aria-expanded', String(!open))
+      if (node) { if (open) node.setAttribute('hidden', ''); else node.removeAttribute('hidden') }
+    })
+  }
+  function boot () { attach(); fill() }
+  window.BD2Gap = {
+    html: auto, a: a, b: b, c: c, auto: auto, fill: fill,
+    reason: reason, kind: kind, grade: grade, attach: attach, boot: boot,
+    REASONS: REASONS, GAPS: GAPS
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
+  else boot()
+})()

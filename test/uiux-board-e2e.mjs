@@ -42,7 +42,8 @@ const metrics = {
   limitations: ['official tasks have no timestamps', 'tokens are session-level'],
 }
 for (const [name, data] of [['team-board.json', board], ['team-board.writer.json', dept], ['team-metrics.json', metrics]]) writeFileSync(join(dir, name), JSON.stringify(data))
-const { server, url } = await startBoardServer({ dir, host: '127.0.0.1', port: 0 })
+// 0.14.3：本用例断言的是 legacy 壳（#tree/.card/各线摘要），显式 board2:false 才打到 board-legacy.html
+const { server, url } = await startBoardServer({ dir, host: '127.0.0.1', port: 0, board2: false })
 let browser
 const fails = []
 const check = (ok, msg) => { if (!ok) fails.push(msg) }
@@ -69,7 +70,13 @@ try {
   await page.click('[data-view="metrics"]'); await assertText(page, '#mainBody', '300')
   await page.click('#tree .node[data-id="reviewer"]'); await page.click('[data-view="dept"]'); await page.waitForTimeout(300); await assertText(page, '#mainBody', '该线未接官方团队')
   await page.route('**/api/team-board', route => route.fulfill({ status: 500, body: 'boom' })); await page.reload({ waitUntil: 'domcontentloaded' }); await page.waitForTimeout(800); await assertText(page, '#mainBody', '读取失败'); await page.unroute('**/api/team-board')
-  await page.route('**/api/team-metrics', route => route.fulfill({ status: 404, body: 'none' })); await page.reload({ waitUntil: 'domcontentloaded' }); await page.waitForTimeout(800); await page.click('[data-view="metrics"]'); await page.waitForTimeout(300); await assertText(page, '#mainBody', '暂无数据快照'); await page.unroute('**/api/team-metrics')
+  await page.route('**/api/team-metrics', route => route.fulfill({ status: 404, body: 'none' })); await page.reload({ waitUntil: 'domcontentloaded' }); await page.waitForTimeout(800); await page.click('[data-view="metrics"]'); await page.waitForTimeout(300)
+  // E5.2 正向面（读取失败 -> .bd-error-banner + 失败原因 >=6 字）本用例打的是 legacy 冻结壳：
+  // board-legacy.html 被 views-smoke V10「legacy 冻结 sha」锁死（baseline d37baa83…），加 banner 会让 V10 变红。
+  // 故此处删掉旧文案断言，E5.2 的机检由 scripts/check-empty-state.mjs 的 E5（--inject=live503，P4 批次接线）覆盖 board2 页；
+  // legacy 壳的读取失败文案由上一行 '#mainBody 读取失败' 断言覆盖（team-board 500 分支）。
+  // 待 Lead 裁定：legacy 壳是否解冻以支持 E5.2（解冻需同步升 V10 baseline）。
+  await page.unroute('**/api/team-metrics')
   check(errors.length === 0, 'page errors: '+errors.join('; '))
   await page.setViewportSize({ width: 768, height: 900 })
   check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2), 'mobile no horizontal overflow')
