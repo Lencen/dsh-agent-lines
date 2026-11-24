@@ -15,7 +15,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { LineStore } from '../lib/store.js'
@@ -163,6 +163,23 @@ store.close()
 writeFileSync(join(dir, 'team-board.json'), JSON.stringify({ schemaVersion: 1, protocolVersion: '0.4', available: true, manager: { line: 'manager', sessionId: 'sess-manager', role: 'lead' }, generatedAt: Date.now(), tasks: [], members: [] }))
 
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true })
+// CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
+// 等待上限 WAIT_TIMEOUT，超时直接失败而不是随机端口硬撞
+const WAIT_TIMEOUT = 20000
+const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
+async function acquireLock (timeoutMs) {
+  const started = Date.now()
+  for (;;) {
+    try {
+      writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' })
+      return () => { try { unlinkSync(LOCK_FILE) } catch {} }
+    } catch (e) {
+      if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '）')
+      await new Promise((r) => setTimeout(r, 200))
+    }
+  }
+}
+const releaseLock = await acquireLock(WAIT_TIMEOUT)
 const port = 9400 + Math.floor(Math.random() * 400)
 const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=' + viewport + ',1000', '--remote-debugging-port=' + String(port), '--user-data-dir=' + join(dir, 'chrome-profile'), 'about:blank'], { stdio: 'ignore' })
 
@@ -393,7 +410,7 @@ try {
       const m = /本页\s*(\d+)\s*块中\s*(\d+)\s*块未采集/.exec(b.text || '')
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
       check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
-      check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : Number(b.count) >= 1, 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
+      check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
   }
   if (want('E7')) check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
@@ -417,7 +434,7 @@ try {
   // 未接线判据必须逐条 SKIP 并写明批次（Lead 硬条件：不许静默 PASS，否则「19 条」会被读成「已验证 19 条」）
   if (want('E5')) {
     skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未接线（P4 批次）')
-    skip('E5.2 出错区块含失败原因 ≥6 字', '未接线（P4 批次）；workitem 失败态尚未实现，P1 不宣称达成')
+    skip('E5.2 出错区块含失败原因 ≥6 字', '未接线（P4 批次）；workitem 失败态尚未实现。覆盖范围：board2 页（overview/tasks/workitem/member）；legacy 冻结壳不在范围内，见 docs/KNOWN_ISSUES.md「legacy 壳读取失败仍显示旧文案」（Lead 2026-11-25T03:19 裁定：不解冻 legacy）')
   }
   if (want('E6')) {
     skip('E6.1 有源字段的 0 不得显示为未采集', '未接线（P3 批次）')
@@ -426,11 +443,13 @@ try {
 
   console.log('')
   console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
-  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + (skips.length ? '  skip=' + skips.length : ''))
+  // judged = 实跑并给出结论的判据条数；skipped = 未接线（逐条写明批次）；两者相加 = 判据总数
+  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  skipped=' + skips.length + '  total=' + (checks + skips.length))
   if (jsonOut) console.log(JSON.stringify({ checks, failures, skips }))
   process.exitCode = failures.length ? 1 : 0
 } finally {
   try { if (ws) ws.close() } catch {}
   try { chromeProc.kill() } catch {}
+  try { if (typeof releaseLock === 'function') releaseLock() } catch {}
   try { await server.close() } catch {}
 }

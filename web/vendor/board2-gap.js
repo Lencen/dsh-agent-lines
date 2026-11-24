@@ -133,13 +133,14 @@
     },
     workitem: {
       'wi-head': '#bd-wi-sec-header', 'wi-metrics': '#bd-wi-sec-metrics', 'wi-gantt': '#bd-wi-sec-gantt',
-      'wi-table': '#bd-wi-page-tablewrap', 'wi-evidence': '#bd-wi-sec-evidence', 'wi-status': '[data-gap-label="状态"]',
-      'wi-priority': '[data-gap-label="优先级"]', 'wi-approval': '[data-gap-label="审批"]'
+      'wi-table': '#bd-wi-sec-board', 'wi-evidence': '#bd-wi-sec-evidence',
+      // 列级块（状态/优先级/审批）与行级表同属明细区：按 Lead 裁定 C 例外，共用表格区域归因一次
+      'wi-status': '#bd-wi-sec-board', 'wi-priority': '#bd-wi-sec-board', 'wi-approval': '#bd-wi-sec-board'
     },
     member: {
-      'member-head': '.bd-member-head', 'member-charter': '.bd-member-charter', 'member-worktime': '[data-gap-label="工作时长（采样估计）"]',
-      'member-completion': '[data-gap-label="完成率"]', 'member-handoff': '[data-gap-label="交接"]', 'member-avatar': '[data-gap-label="头像"]',
-      'member-tasks': '[data-gap-label="参与任务（近似 · message-states）"]', 'member-tokens': '[data-gap-label="token（成员级）"]'
+      'member-head': '.bd-member-head', 'member-charter': '.bd-member-charter', 'member-worktime': '.bd-member-cards',
+      'member-completion': '.bd-member-cards', 'member-handoff': '.bd-member-head', 'member-avatar': '.bd-member-head',
+      'member-tasks': '.bd-member-cards', 'member-tokens': '.bd-member-cards'
     }
   }
   var blocksDoc = null

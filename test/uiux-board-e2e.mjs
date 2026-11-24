@@ -5,6 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { startBoardServer } from '../lib/board-server.js'
+// 0.14.3（Lead 裁定 2026-11-25T03:19）：本用例覆盖的是 legacy 冻结壳（0.12.0 视图），选择器与 board2 代际脱节；
+// 重写不在 0.14.3 范围，删掉又会丢失「legacy 是否还活着」的唯一证据 -> 标 SKIP 不删不改。
+// 替代覆盖点：test/board-render-e2e.mjs（board2 渲染）+ scripts/board2-views-smoke.mjs（视图契约）。
+// 需要临时复跑 legacy：UIUX_E2E_FORCE=1 node test/uiux-board-e2e.mjs
+if (process.env.UIUX_E2E_FORCE !== '1') {
+  console.log('UIUX_E2E: SKIP (legacy 壳已冻结 0.12.0 视图，选择器代际脱节；board2 覆盖见 test/board-render-e2e.mjs 与 scripts/board2-views-smoke.mjs；复跑设 UIUX_E2E_FORCE=1)')
+  process.exit(0)
+}
 const require = createRequire(import.meta.url)
 const { chromium } = require('/home/xiaoqi/lions/node_modules/playwright')
 const dir = mkdtempSync(join(tmpdir(), 'agent-lines-e2e-'))
