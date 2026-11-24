@@ -206,6 +206,8 @@
     slot.setAttribute('data-gap-threshold50', String(thr50))
     slot.setAttribute('data-gap-show', String(show))
     slot.hidden = !show
+    // 就绪标记：门禁据此区分「渲染完成但确实 0 缺口」与「等待超时还没渲染」
+    if (document.body) document.body.setAttribute('data-gap-ready', '1')
     slot.innerHTML = '本页 ' + list.length + ' 块中 ' + un.length + ' 块未采集' + (d ? '（' + d + '）' : '') +
       ' · <button type="button" class="bd-gap-banner-more" aria-expanded="false" aria-controls="bd-gap-banner-detail">展开详情</button>' +
       '<span class="bd-gap-detail" id="bd-gap-banner-detail" hidden>' + REASONS.join(' / ') + '</span>'

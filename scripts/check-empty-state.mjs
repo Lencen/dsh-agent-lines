@@ -314,13 +314,15 @@ try {
   }
   // 渲染重试：workitem/board 页是异步拉 /api/live 后填空态，偶发「首帧 0 节点」或缓存旧帧；
   // 0 节点时换缓存穿透参数再打一次，仍为 0 才判红（避免把抖动当成本次改动打坏了）
+  // 三次取样（Lead 03:06 抓到的 nodes=0 抖动根治）：每次换缓存穿透参数重新导航，
+  // 仍为 0 才算「页面确实没渲染」，交由调用方用 data-gap-ready 区分 WAIT_TIMEOUT
   const openPage = async (path) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       const u = attempt === 0 ? path : path + (path.includes('?') ? '&' : '?') + '__retry=' + attempt + '&t=' + Date.now()
       await send('Page.navigate', { url: url + u })
       // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
       // 改为 readyState=complete + body 有子节点 + 页面锚点存在；缺口节点另由 0 节点重试（__retry）处理
-      await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view")', 80, 250)
+      await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view") && document.body.getAttribute("data-gap-ready") === "1"', 120, 250)
       await sleep(600)
       const nodes = JSON.parse(String(await evaluate(COLLECT)))
       if (nodes.length) return nodes
@@ -363,7 +365,12 @@ try {
   for (const p of pages) {
     const nodes = await openPage(p.path)
     allNodes += nodes.length
-    if (!nodes.length) { check('E1.1 ' + p.page + ' 存在未采集节点', false, 'nodes=0（页面未渲染或选择器失效）'); continue }
+    if (!nodes.length) {
+      // 区分两种 0：等待超时（还没渲染完，WAIT_TIMEOUT）vs 页面确实 0 缺口（就绪标记已在）
+      const ready = await evaluate("(function(){return !!(document.body && document.body.getAttribute('data-gap-ready')==='1')})()").catch(() => false)
+      check('E1.1 ' + p.page + ' 存在未采集节点', false, ready ? 'nodes=0（页面已就绪，确实无缺口节点）' : 'WAIT_TIMEOUT（页内未出现 data-gap-ready 就绪标记；不是「没有数据」）')
+      continue
+    }
     if (want('E1.1')) {
       // 值域依据 = reasons.json 的 whitelist + mapping（v1.5 §13/§14），不是脚本里另写一份
       const bad = nodes.filter((n) => {
