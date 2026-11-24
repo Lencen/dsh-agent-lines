@@ -379,6 +379,8 @@ try {
     const nodes = await openPage(p.path)
     allNodes += nodes.length
     if (!nodes.length) {
+      // 注入故障时「无未采集节点」是期望态（节点已被读取失败态替换），不算 E1.1 违规
+      if (injectArg) { console.log('INFO ' + p.page + ' 注入 ' + injectArg + ' 后无 .bd-unavailable 节点（读取失败态替换，E1.1 不适用）'); continue }
       // 区分两种 0：等待超时（还没渲染完，WAIT_TIMEOUT）vs 页面确实 0 缺口（就绪标记已在）
       const ready = await evaluate("(function(){return !!(document.body && document.body.getAttribute('data-gap-ready')==='1')})()").catch(() => false)
       check('E1.1 ' + p.page + ' 存在未采集节点', false, ready ? 'nodes=0（页面已就绪，确实无缺口节点）' : 'WAIT_TIMEOUT（页内未出现 data-gap-ready 就绪标记；不是「没有数据」）')
@@ -598,7 +600,17 @@ try {
   // 未接线判据必须逐条 SKIP 并写明批次（Lead 硬条件：不许静默 PASS，否则「19 条」会被读成「已验证 19 条」）
   // E5（P4 接线）：读取失败必须走 .bd-error-banner，且横幅里要有可读原因（≥6 码点）。
   // 注入方式：--inject=live503（服务端把 /api/live 固定回 503），未注入时记 SKIP 并写明所需参数（不许静默 PASS）
-  const E5PROBE = "(function(){var els=Array.prototype.slice.call(document.querySelectorAll('.bd-error-banner'));var vis=els.filter(function(el){if(!el.getClientRects().length)return false;var cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden'});return JSON.stringify({total:els.length,visible:vis.length,text:vis.length?(vis[0].textContent||'').replace(/\\s+/g,' ').trim():''})})()"
+  const E5PROBE = "(function(){"
+    + "function vis(el){if(!el.getClientRects().length)return false;var cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden'}"
+    + "function blk(el){var h=el;while(h&&!(h.hasAttribute&&h.hasAttribute('data-block')))h=h.parentElement;return h?h.getAttribute('data-block'):null}"
+    + "function exempt(el){var n=el;while(n){if(n.getAttribute){var c=n.getAttribute('data-unavailable');if(c==='D1'||c==='D11')return true}n=n.parentElement}return false}"
+    + "var els=Array.prototype.slice.call(document.querySelectorAll('.bd-error-banner'));var v=els.filter(vis);var bn=v[0]||els[0]||null;"
+    + "var scope='PAGE',scopeId=null;if(bn){var hb=blk(bn);if(hb){scope='BLOCK';scopeId=hb}}"
+    + "var hits=[];Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable')).forEach(function(n){if(!vis(n))return;if(exempt(n))return;if((n.textContent||'').indexOf('未采集')<0)return;hits.push((n.getAttribute('data-unavailable')||'?')+'@'+(blk(n)||'-'))});"
+    + "var retry=Array.prototype.slice.call(document.querySelectorAll('.bd-live-failed')).filter(vis).length;"
+    + "var eb=[];Array.prototype.slice.call(document.querySelectorAll('[data-block]')).forEach(function(b){if(b.getAttribute('data-live-error')==='1')eb.push(b.getAttribute('data-block'))});"
+    + "var clsAll=document.querySelectorAll('.bd-unavailable').length,clsVis=Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable')).filter(vis).length,retryAll=document.querySelectorAll('.bd-live-failed').length;"
+    + "return JSON.stringify({total:els.length,visible:v.length,bannerExists:els.length>0,bannerVisible:v.length>0,clsAll:clsAll,clsVis:clsVis,retryAll:retryAll,text:v.length?(v[0].textContent||'').replace(/\\s+/g,' ').trim():'',scope:scope,scopeId:scopeId,hits:hits.length,hitIds:hits.slice(0,6),liveFailedNodes:retry,errBlocks:eb})})()"
   if (want('E5') && injectArg !== 'live503') {
     skip('E5.1 读取失败走 .bd-error-banner（--inject=live503）', '未注入故障：加 --inject=live503 可实跑；覆盖范围=board2 页（overview/tasks/workitem/member），legacy 冻结壳不在范围（见 docs/KNOWN_ISSUES.md「legacy 壳读取失败仍显示旧文案」）')
     skip('E5.2 出错区块含失败原因 ≥6 字', '同上：需 --inject=live503；覆盖范围=board2 页')
@@ -609,8 +621,11 @@ try {
       await sleep(1200)
       const e5 = JSON.parse(String(await evaluate(E5PROBE)))
       const cpLen = Array.from(String(e5.text || '').split(' ').join('')).length
-      check('E5.1 ' + p.page + ' 读取失败走 .bd-error-banner', e5.visible > 0, 'visible=' + e5.visible + '/' + e5.total)
-      check('E5.2 ' + p.page + ' 出错区块含失败原因 ≥6 字', cpLen >= 6 && /读取失败|不可用|无法读取|失败/.test(String(e5.text || '')), 'reason=' + JSON.stringify(String(e5.text || '').slice(0, 40)) + ' cp=' + cpLen + ' 范围=board2')
+      // E5.1 存在性与可见性分开打印（Lead 04:51：避免「errBanner=true visible=0」读起来矛盾）
+      check('E5.1 ' + p.page + ' 读取失败走 .bd-error-banner（存在且可见）', e5.bannerExists && e5.bannerVisible, 'errBanner=' + e5.bannerExists + ' errVisible=' + e5.bannerVisible + ' count=' + e5.total + ' 原因码点=' + cpLen)
+      // E5.2 作用域（Lead 04:51 裁定 A）：banner 无 data-block 祖先 -> 整页；有 -> 该块。
+      // 命中=作用域内可见「未采集」节点（D1/D11 契约未实现块豁免）；读取失败后必须为 0
+      check('E5.2 ' + p.page + ' 读取失败时块内不得出现「未采集」（作用域=banner 祖先块或整页）', cpLen >= 6 && e5.hits === 0, 'scope=' + e5.scope + (e5.scopeId ? '/' + e5.scopeId : '') + ' clsAll=' + e5.clsAll + ' clsVis=' + e5.clsVis + ' hits=' + e5.hits + ' hitIds=[' + (e5.hitIds || []).join(',') + '] liveFailedNodes=' + e5.liveFailedNodes + ' errBlocks=[' + (e5.errBlocks || []).join(',') + '] 原因=' + JSON.stringify(String(e5.text || '').slice(0, 40)) + ' cp=' + cpLen + ' 范围=board2')
     }
   }
   // E6 已接线（P3）：逐页校验在页面循环内完成（E6.1 无源块须现未采集；E6.2 有源计数块真 0 显示 0）

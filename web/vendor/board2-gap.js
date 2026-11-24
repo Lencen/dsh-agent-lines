@@ -103,6 +103,7 @@
       el.outerHTML = auto(id, label, { short: short, fix: fix })
       n += 1
     })
+    if (LIVE_FAILED) applyLiveFailure()
     return n
   }
   function attach (root) {
@@ -234,8 +235,34 @@
 
   // 判据 E5.1/E5.2：/api/live 读取失败时必须有可见 .bd-error-banner，且含可读原因（≥6 码点）。
   // 四页共用本模块，故在此统一兜底注入（页面各自的失败分支保留，互不冲突）
+  // 读取失败态（Lead 04:51 ①）：/api/live 读不到时，依赖 live 的块不得再显示「未采集 · D#」，
+  // 改为「读取失败 · 未重试」；D1/D11（契约未实现，显示「未接入」）不属于读取失败，保持原样。
+  var LIVE_FAILED = false
+  var LIVE_EXEMPT = { D1: 1, D11: 1 }
+  function applyLiveFailure () {
+    if (!document.body) return 0
+    document.body.setAttribute('data-live-failed', '1')
+    var hit = 0
+    Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable')).forEach(function (n) {
+      var code = n.getAttribute('data-unavailable') || ''
+      if (LIVE_EXEMPT[code]) return
+      var s = document.createElement('span')
+      s.className = 'bd-error bd-live-failed'
+      s.setAttribute('data-live-failed-node', code)
+      s.textContent = '读取失败 · 未重试'
+      var p = n.parentNode
+      if (!p) return
+      p.replaceChild(s, n)
+      var host = p
+      while (host && !(host.hasAttribute && host.hasAttribute('data-block'))) host = host.parentElement
+      if (host) host.setAttribute('data-live-error', '1')
+      hit += 1
+    })
+    return hit
+  }
   var LIVE_ERR_ID = 'bd-live-error'
   function ensureLiveError (msg) {
+    LIVE_FAILED = true
     var el = document.getElementById(LIVE_ERR_ID)
     if (!el) {
       el = document.createElement('p')
@@ -247,6 +274,7 @@
       else if (document.body) document.body.insertBefore(el, document.body.firstChild)
     }
     el.textContent = msg
+    applyLiveFailure()
   }
   function probeLive () {
     fetch('/api/live', { cache: 'no-store' }).then(function (r) {
