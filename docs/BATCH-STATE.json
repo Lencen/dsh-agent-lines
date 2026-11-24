@@ -1,42 +1,52 @@
 {
   "schema": 1,
   "owner": "lead",
-  "updatedAt": "2026-11-25T04:46+08:00",
-  "note": "批次闸门事实源（Lead 维护）。dev 的 npm test 启动时读取本文件；若当前提交触及 blocked 批次，必须 FAIL BATCH GATE 并停止。",
+  "updatedAt": "2026-11-25T04:39+08:00",
+  "note": "批次闸门事实源（Lead 维护）。dev 的 npm test 启动时读取本文件；触及 blocked 批次必须 FAIL BATCH GATE 并停止。",
   "batches": {
     "P1": {
       "state": "closed",
       "closedAt": "2026-11-25T03:05+08:00"
     },
     "P2": {
-      "state": "open",
-      "blocked_by": [
-        "carrier-class",
-        "threshold-show",
-        "wi-gantt-task1-node",
-        "member-head-nesting",
-        "E3.0b-visible-only"
+      "state": "closed",
+      "closedAt": "2026-11-25T04:39+08:00",
+      "closed_on": "8def80e",
+      "evidence": [
+        "UIUX --strict-map: attributed=13/13 byAttr=13 byClass=0 byLabel=0 missing=[]",
+        "QA 门禁 be2f6829 于 8def80e: EMPTY_STATE PASS judged=23 preinstall=7 preinstallFail=0 rc=0",
+        "dev 门禁 8def80e: EMPTY_STATE PASS (110 checks) judged=110 preinstall=1 skipped=2 total=113"
       ]
     },
     "P3": {
-      "state": "submitted_unverified",
+      "state": "closed",
+      "closedAt": "2026-11-25T04:39+08:00",
       "commits": [
         "863344a",
         "7eda509"
+      ],
+      "evidence": [
+        "第 5 个 KPI「完成」id=bd-tasks-kpi-done 派生自 status=done",
+        "E6.1/E6.2 四页 PASS",
+        "390 五卡网格"
       ]
     },
     "P4": {
-      "state": "blocked",
-      "reason": "P2 未关闭"
+      "state": "open",
+      "openedAt": "2026-11-25T04:39+08:00",
+      "scope": [
+        "E5.1/E5.2 --inject=live503",
+        "gate --file 三态",
+        "e2e BOARD_E2E 计数",
+        "D11 入 KNOWN_ISSUES"
+      ]
     }
   },
-  "blocked": [
-    "P4"
-  ],
-  "p2_close_conditions": [
-    "QA 门禁：E3.2 carrier 四页全部 bd-info-banner（carrierOk=true）",
-    "QA 门禁：E3.5 四页 show 决策正确（ov/tasks 不可见，wi/member 可见）",
-    "UIUX --strict-map（WIID=wi-demo-1）：attributed=13/13、byAttr=13、byLabel=0",
-    "dev 门禁：E3.0b 只数可见且按最近 data-block 祖先归因，hidden 计入=0"
+  "blocked": [],
+  "p2_close_conditions_met": [
+    "QA E3.2 carrier 四页 carrierOk=true",
+    "QA E3.5 四页 show 决策正确",
+    "UIUX --strict-map 13/13 且 byLabel=0",
+    "dev E3.0b 只数可见且按最近祖先归因"
   ]
 }
