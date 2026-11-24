@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "owner": "lead",
-  "updatedAt": "2026-11-25T05:00+08:00",
-  "note": "批次闸门事实源（Lead 维护，dev 只提交不改内容）。dev 的 npm test 启动时读取本文件；触及 blocked 批次必须 FAIL BATCH GATE 并停止。注意：dev 曾用旧副本覆盖本文件（16bea33 收录 04:48 版，把 P4 重开丢了），提交前请以 worktree 现盘为准。",
+  "updatedAt": "2026-11-25T05:22+08:00",
+  "note": "批次闸门事实源（Lead 维护，dev 只提交不改内容）。dev 的 npm test 启动时读取本文件；触及 blocked 批次必须 FAIL BATCH GATE 并停止。提交前请以 worktree 现盘为准（曾被旧副本覆盖一次：16bea33）。",
   "batches": {
     "P1": {
       "state": "closed",
@@ -32,13 +32,16 @@
       ]
     },
     "P4": {
-      "state": "open",
+      "state": "closed",
+      "closedAt": "2026-11-25T05:22+08:00",
       "reopenedAt": "2026-11-25T04:52+08:00",
-      "reason": "QA 门禁 --only=E5 --inject=live503 在 6cfd104 上 FAIL E5.2 workitem/member（读不到时块内仍显「未采集」）；dev 侧 E5.2 判的是原因长度（= E5.1 正向面）= 同号不同义，且作用域取 banner 自身容器 = 空集恒真",
-      "scope": [
-        "E5.2 作用域：banner 最近 data-block 祖先；无祖先 -> 整页（D1/D11「未接入」除外）",
-        "实现：live 失败时依赖 live 的块不得再显「未采集 · D#」",
-        "E5.1 正向面（原因 >=6 字）单独命名，不占 E5.2 号"
+      "closed_on": "0c7ceb9",
+      "evidence": [
+        "Lead 现跑 dev 门禁 /tmp/p2-0c7ceb9 --only=E5 --inject=live503 -> EMPTY_STATE: PASS (10 checks) judged=10 preinstall=0 skipped=0 total=10",
+        "Lead 现跑 QA 门禁 /tmp/p2-0c7ceb9 --only=E5 --inject=live503 -> EMPTY_STATE: PASS judged=8 preinstallFail=0 total=8（E5.2 scope=page 命中=否）",
+        "Lead 现跑 QA 门禁 --frozen -> EMPTY_STATE: PASS judged=23 preinstall=7 preinstallFail=0 skipped=4 total=34；TOTAL nodes=42 absent=13 blocks=31",
+        "Lead 现跑 UIUX 尺子 --strict-map -> 末行合计：attributed=13 / absent=13 / missing=[]",
+        "dev 反向验证（/tmp/negctl-e52）：删 LIVE_FAILED 赋值 -> FAIL E5.2 workitem hits=3 / member hits=10"
       ],
       "closeConditions": [
         "node scripts/check-empty-state.mjs --repo <tree> --only=E5 --inject=live503 -> 0 FAIL",
