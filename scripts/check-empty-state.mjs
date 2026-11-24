@@ -166,7 +166,7 @@ const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '1
 const port = 9400 + Math.floor(Math.random() * 400)
 const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', '--window-size=' + viewport + ',1000', '--remote-debugging-port=' + String(port), '--user-data-dir=' + join(dir, 'chrome-profile'), 'about:blank'], { stdio: 'ignore' })
 
-const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null});return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total')})})()"
+const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||''})})()"
 const failures = []
 const skips = []
 let checks = 0
@@ -393,7 +393,7 @@ try {
       const m = /本页\s*(\d+)\s*块中\s*(\d+)\s*块未采集/.exec(b.text || '')
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46))
       check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
-      check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : Number(b.count) >= 1, 'blocks=' + total + ' unavailable=' + b.count + ' absent=' + absent + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
+      check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : Number(b.count) >= 1, 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
   }
   if (want('E7')) check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))

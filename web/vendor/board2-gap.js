@@ -120,24 +120,26 @@
   // ---- P2（E3）：页内 banner「本页 N 块中 M 块未采集」 ----
   // 分母 N = criteria/empty-state-blocks.json 该页块数（由 /vendor/empty-state-blocks.json 提供，不在页面写死）；
   // 分子 M = source=absent 且该块 DOM 区域实际含 .bd-unavailable 的块数（单位=块，禁用节点数）。
+  // 块 id -> 归因选择器（块清单 owner=QA；页面无 data-block 锚点，故用「该块独占区域」选择器，
+  // 一个选择器只对应一个块，避免一个区域给多个块重复记账）
   var BLOCK_MAP = {
     overview: {
       'ov-goal': '#bd-ov-goal', 'ov-plan': '#bd-ov-plan', 'ov-workflow': '#bd-ov-workflow', 'ov-l15': '#bd-ov-l15',
-      'ov-lines-count': '#bd-ov-runtime', 'ov-kpi-agents': '#bd-ov-runtime', 'ov-cost': '#bd-ov-cost-body', 'ov-version': '#bd-version'
+      'ov-lines-count': '#bd-ov-runtime', 'ov-kpi-agents': '[data-kpi="agents"]', 'ov-cost': '#bd-ov-cost-body', 'ov-version': '#bd-version'
     },
     tasks: {
-      'tasks-kpi': '.bd-tasks-kpi', 'tasks-wi-select': '#bd-tasks-view', 'tasks-list': '#bd-tasks-view',
-      'tasks-history': '#bd-tasks-view', 'tasks-recent': '#bd-tasks-view', 'tasks-count': '#bd-tasks-view', 'tasks-banner': '#bd-tasks-view'
+      'tasks-kpi': '.bd-tasks-kpi', 'tasks-wi-select': '.bd-tasks-filter', 'tasks-list': '.bd-tasks-list',
+      'tasks-history': '.bd-tasks-history', 'tasks-recent': '.bd-tasks-recent', 'tasks-count': '.bd-tasks-summary', 'tasks-banner': '#bd-view-tasks'
     },
     workitem: {
       'wi-head': '#bd-wi-sec-header', 'wi-metrics': '#bd-wi-sec-metrics', 'wi-gantt': '#bd-wi-sec-gantt',
-      'wi-table': '#bd-wi-page-tablewrap', 'wi-evidence': '#bd-wi-sec-evidence', 'wi-status': '#bd-wi-page-tablewrap',
-      'wi-priority': '#bd-wi-page-tablewrap', 'wi-approval': '#bd-wi-page-tablewrap'
+      'wi-table': '#bd-wi-page-tablewrap', 'wi-evidence': '#bd-wi-sec-evidence', 'wi-status': '[data-gap-label="状态"]',
+      'wi-priority': '[data-gap-label="优先级"]', 'wi-approval': '[data-gap-label="审批"]'
     },
     member: {
-      'member-head': '.bd-member-head', 'member-charter': '.bd-member-charter', 'member-worktime': '.bd-member-cards',
-      'member-completion': '.bd-member-cards', 'member-handoff': '.bd-member-head', 'member-avatar': '.bd-member-head',
-      'member-tasks': '.bd-member-cards', 'member-tokens': '.bd-member-cards'
+      'member-head': '.bd-member-head', 'member-charter': '.bd-member-charter', 'member-worktime': '[data-gap-label="工作时长（采样估计）"]',
+      'member-completion': '[data-gap-label="完成率"]', 'member-handoff': '[data-gap-label="交接"]', 'member-avatar': '[data-gap-label="头像"]',
+      'member-tasks': '[data-gap-label="参与任务（近似 · message-states）"]', 'member-tokens': '[data-gap-label="token（成员级）"]'
     }
   }
   var blocksDoc = null
@@ -161,16 +163,20 @@
     if (!list || !slot) return bannerState
     var map = BLOCK_MAP[page] || {}
     var absent = list.filter(function (b) { return b.source === 'absent' })
+    // 归因口径：该块选择器命中元素自身或其后代含 .bd-unavailable 即算「已归因」
     var un = absent.filter(function (b) {
       var sel = map[b.id]
       var el = sel ? document.querySelector(sel) : null
-      return !!(el && el.querySelector('.bd-unavailable'))
+      if (!el) return false
+      return el.classList.contains('bd-unavailable') || !!el.querySelector('.bd-unavailable')
     })
-    bannerState = { total: list.length, count: un.length, ids: un.map(function (b) { return b.id }), absent: absent.length }
+    var missing = absent.filter(function (b) { return un.indexOf(b) < 0 }).map(function (b) { return b.id })
+    bannerState = { total: list.length, count: un.length, ids: un.map(function (b) { return b.id }), absent: absent.length, missing: missing }
     var d = un.map(function (b) { return b.id }).join('/')
     slot.setAttribute('data-unavailable-count', String(un.length))
     slot.setAttribute('data-unavailable-total', String(list.length))
     slot.setAttribute('data-unavailable-absent', String(absent.length))
+    slot.setAttribute('data-unavailable-missing', missing.join(','))
     slot.innerHTML = '本页 ' + list.length + ' 块中 ' + un.length + ' 块未采集' + (d ? '（' + d + '）' : '') +
       ' · <button type="button" class="bd-gap-banner-more" aria-expanded="false" aria-controls="bd-gap-banner-detail">展开详情</button>' +
       '<span class="bd-gap-detail" id="bd-gap-banner-detail" hidden>' + REASONS.join(' / ') + '</span>'
