@@ -202,8 +202,11 @@
     var thr50 = N > 0 && ratio >= 0.5
     var show = thr3 || thr50
     slot.setAttribute('data-gap-ratio', ratio.toFixed(2))
+    // 属性名与 QA 取证器对齐（hit3/hit50），threshold3/50 保留为别名，避免两方各读一套
     slot.setAttribute('data-gap-threshold3', String(thr3))
     slot.setAttribute('data-gap-threshold50', String(thr50))
+    slot.setAttribute('data-gap-hit3', String(thr3))
+    slot.setAttribute('data-gap-hit50', String(thr50))
     slot.setAttribute('data-gap-show', String(show))
     slot.hidden = !show
     // 就绪标记：门禁据此区分「渲染完成但确实 0 缺口」与「等待超时还没渲染」

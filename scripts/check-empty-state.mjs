@@ -362,6 +362,7 @@ try {
   let allNodes = 0
   const bareCounts = []
   const shortProbe = []
+  let demoNoteTotal = 0
   for (const p of pages) {
     const nodes = await openPage(p.path)
     allNodes += nodes.length
@@ -486,10 +487,16 @@ try {
       const ratio = N2 > 0 ? M / N2 : 0
       const thr3 = M >= 3; const thr50 = N2 > 0 && ratio >= 0.5
       const wantShow = thr3 || thr50
-      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + ratio.toFixed(2) + ' threshold3=' + thr3 + ' threshold50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
+      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + ratio.toFixed(2) + ' hit3=' + thr3 + ' hit50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46) + ' ' + thrDetail)
       check('E3.4 ' + p.page + ' 阈值决策与可见性一致（M>=3 或 >=50% 才显示）', String(b.show) === String(wantShow) && (b.hidden === !wantShow) && (b.visible === wantShow), thrDetail)
-      check('E3.2 ' + p.page + ' data-unavailable-count 等于可见分子 / total 等于块数', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total)
+      // E3.2 亦承担载体断言（与 QA 取证器同字段名）：banner 必须同时带 .bd-info-banner 与 data-gap-banner，
+      // 且每页恰 1 个这样的元素；.bd-demo-note 必须存在于页面（旧 demo/L1.5 提示不得占用 .bd-info-banner）
+      const carrierExpr = "(function(){var s=document.querySelectorAll('[data-gap-banner]');var ok=s.length===1&&s[0].classList.contains('bd-info-banner')&&s[0].classList.contains('bd-gap-banner');return JSON.stringify({n:s.length,cls:s.length?s[0].className:'',demo:document.querySelectorAll('.bd-demo-note').length,ok:!!ok})})()"
+      let carrier = JSON.parse(String(await evaluate(carrierExpr)))
+      if (!carrier.demo) { await sleep(300); carrier = JSON.parse(String(await evaluate(carrierExpr))) }
+      demoNoteTotal += carrier.demo
+      check('E3.2 ' + p.page + ' data-unavailable-count 等于页面分子（与 E3.3 的 absent 对账互补）/ total 等于块数 / 载体类名', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total && carrier.ok, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total + ' carrier=' + carrier.cls + ' carrierOk=' + carrier.ok + ' demoNote=' + carrier.demo)
       // E6（P3 已接线）：E6.1 无源块不得渲染成 0（必须出现「未采集」）；E6.2 有源计数块真 0 必须显示 0（不得写未采集）
       if (want('E6')) {
         const blockIds = (list || []).map((x) => x.id)
@@ -512,6 +519,8 @@ try {
       check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
   }
+  // 载体唯一性：旧 demo/L1.5 提示必须用 .bd-demo-note（不得占 .bd-info-banner），全树至少 1 处
+  if (want('E3')) check('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', demoNoteTotal > 0, 'demoNote=' + demoNoteTotal + '（bd-info-banner 仅 banner 槽 1 处/页）')
   if (want('E7')) check('E7.7 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
   // E7.6（v1.6 条文预置，不计入 judged）：短形可见文本必须同时含「标记词」与「D 编号」，形如 未采集 · D5；
   // 只写「未」或只写「D5」都算信息不足（QA 03:49 变异实测：charAt(0) 能让 E7.4 全绿）
