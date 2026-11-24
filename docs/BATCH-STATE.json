@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "lead",
-  "updatedAt": "2026-11-25T04:48+08:00",
+  "updatedAt": "2026-11-25T04:52+08:00",
   "note": "批次闸门事实源（Lead 维护）。dev 的 npm test 启动时读取本文件；触及 blocked 批次必须 FAIL BATCH GATE 并停止。0.14.3 四批已全部 closed。",
   "batches": {
     "P1": {
@@ -32,13 +32,12 @@
       ]
     },
     "P4": {
-      "state": "closed",
-      "closedAt": "2026-11-25T04:48+08:00",
-      "evidence": [
-        "Lead 现跑 --repo /tmp/p2-6cfd104 --only E5 --inject live503 -> EMPTY_STATE: PASS (10 checks)",
-        "Lead 现跑 --file 三态: web/board.html rc=0 ｜ 不存在 rc=3 ｜ package.json rc=2",
-        "Lead 现跑 npm run test:board-e2e -- --require-chrome -> BOARD_E2E: PASS (98 checks) rc=0",
-        "docs/KNOWN_ISSUES.md:126 与 .en.md:126 各一行 D11（判据 E2.1 / E3.3）"
+      "state": "open",
+      "reopenedAt": "2026-11-25T04:52+08:00",
+      "reason": "QA 门禁 --only=E5 --inject=live503 在 6cfd104 上 FAIL E5.2 workitem/member（读不到时块内仍显「未采集」）；dev 侧 E5.2 为空集假绿",
+      "scope": [
+        "E5.2 作用域改为 banner 无 data-block 祖先则整页",
+        "失败态块级不得再显「未采集」（D1/D11 未接入除外）"
       ]
     }
   },

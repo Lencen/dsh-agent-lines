@@ -325,7 +325,15 @@ try {
       // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
       // 改为 readyState=complete + body 有子节点 + 页面锚点存在；缺口节点另由 0 节点重试（__retry）处理
       await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view") && document.body.getAttribute("data-gap-ready") === "1"', 120, 250)
-      await sleep(600)
+      // 稳定性取样（Lead 03:07 ② / QA 06）：.bd-unavailable 计数连续两帧一致才定论，
+      // 避免「fill() 还在补节点」时采到偏小的数（曾出现 overview 5 vs 实际 9 的口径差）
+      let prev = -1
+      for (let i = 0; i < 12; i++) {
+        const c = Number(await evaluate("document.querySelectorAll('.bd-unavailable').length"))
+        if (c === prev && c > 0) break
+        prev = c
+        await sleep(250)
+      }
       const nodes = JSON.parse(String(await evaluate(COLLECT)))
       if (nodes.length) return nodes
     }
@@ -490,7 +498,10 @@ try {
       }
       if (process.argv.includes('--attrib-map')) {
         const amExpr = "(function(){var out=[];document.querySelectorAll('.bd-unavailable').forEach(function(n){var h=n.parentElement;while(h&&!(h.hasAttribute&&h.hasAttribute('data-block')))h=h.parentElement;out.push({id:n.getAttribute('data-unavailable'),blk:h?h.getAttribute('data-block'):null,vis:n.getClientRects().length>0,t:(n.textContent||'').replace(/\\s+/g,' ').slice(0,26)})});return JSON.stringify(out)})()"
-        console.log('ATTRIB ' + p.page + ' ' + String(await evaluate(amExpr)))
+        const am = String(await evaluate(amExpr))
+        const cnt = JSON.parse(String(await evaluate("JSON.stringify({cls:document.querySelectorAll('.bd-unavailable').length,attr:document.querySelectorAll('[data-unavailable]').length,vis:Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable')).filter(function(n){return n.getClientRects().length>0}).length,gaps:document.querySelectorAll('[data-gap]').length})")))
+        console.log('ATTRIB ' + p.page + ' ' + am)
+        console.log('ATTRCNT ' + p.page + ' cls=' + cnt.cls + ' attr=' + cnt.attr + ' vis=' + cnt.vis + ' gaps=' + cnt.gaps)
       }
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
