@@ -1,9 +1,12 @@
 {
   "_meta": {
     "purpose": "E3.2 判据侧固定块清单（分母来源）；dev 不得修改，改动须升版本并记增量",
-    "status": "草案 v0.1 — 待 UIUX 确认、Lead 冻结",
+    "status": "冻结 v1.0（Lead 2026-11-25T03:00 裁定；内容按 02:23 现盘，tasks absent=0）",
     "maxBlocksPerPage": 8,
-    "note": "block = 判据侧认定的事实位；source=absent 表示该块在 0.14.2 无数据源（应按 E6.1 显示未采集），present 表示有源（真 0 须显示 0）"
+    "note": "block = 判据侧认定的事实位；source=absent 表示该块在 0.14.2 无数据源（应按 E6.1 显示未采集），present 表示有源（真 0 须显示 0）",
+    "version": "v1.0",
+    "frozenAt": "2026-11-25T03:00:00+08:00",
+    "frozenBy": "Lead（内容所有者=QA，dev 只放原样副本）"
   },
   "overview": [
     {
