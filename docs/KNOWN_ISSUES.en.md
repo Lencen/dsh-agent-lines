@@ -124,3 +124,11 @@ For failed messages (until G1 is fixed): `dsh-agent-lines --json tail --line <li
 | Site latest version differs from package.json during the candidate window | during the candidate window the working package.json version (0.14.2) intentionally differs from the site Latest version / market-index published latest (0.14.1): latest version means the published latest, so an unreleased version must not be labelled latest. In-site consistency is enforced by C14 (all 6 values equal) and consistency with the highest tag by C14b | semantic correctness outranks the version string must be identical everywhere; treating the 0.14.1 precedent (site changed before release) as a principle would be a lie (Lead re-ruled 2026-11-24 12:51) | Lead / 2026-11-24 | C14, C14b (0.14.2); the proposed C19 was withdrawn |
 | Legacy shell still shows old copy on read failure | the frozen legacy shell (`?board=off`, explicit rollback switch) still renders 0.12.0 copy when data cannot be read, not satisfying 0.14.3 E5.2 (error block must include a failure reason >=6 chars) | frozen shell and E5.2 are mutually exclusive: changing it requires bumping the V10 baseline (d37baa83 -> new value), i.e. editing a 0.12.0 historical shell; not reachable by default | Lead / 2026-11-25T03:19 (ruling: E5.2 covers board2 only; legacy stays frozen) | E5.2 (scope: board2 pages) |
 | D11 approval fields not integrated | the work item page renders only the "未接入 · D11" placeholder for approval; approver/time/decision have no data source | the platform does not expose an approval API (contract not implemented) — this is D11, not a read failure | list all three fields after the platform ships the approval API in 0.15; never show fabricated approval records | E2.1 / E3.3 |
+
+## 10. Document errata (ERRATA)
+
+> When a commit message and the repo docs disagree, record it here. History is immutable, so the record lives in docs and later readers are not misled by an old title.
+
+| Type | Content | Date |
+|---|---|---|
+| Erratum | commit ba945cd title says "24 blocks"; actual is 31 (8+7+8+8, blocks.json md5 545a9b8a); title typo kept in history, recorded here | 2026-11-25 |
