@@ -225,6 +225,9 @@ const skips = []
 let checks = 0
 const check = (name, pass, detail) => { checks += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const skip = (name, why) => { skips.push(name + '（' + why + '）'); console.log('SKIP ' + name + '  ' + why) }
+// v1.6 预置项：只记录/打印，不计入 judged（Lead 03:50：不得计入「已判」条文数）
+let preinstallCount = 0
+const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const COLLECT = [
@@ -356,6 +359,7 @@ try {
   ]
   let allNodes = 0
   const bareCounts = []
+  const shortProbe = []
   for (const p of pages) {
     const nodes = await openPage(p.path)
     allNodes += nodes.length
@@ -464,6 +468,11 @@ try {
       const vocabOk = !!live.ok && live.state === 'loaded' && JSON.stringify(live.reasons) === JSON.stringify(REASONS) &&
         Object.keys(fileKinds).every((k) => !live.kinds || live.kinds[k] === fileKinds[k])
       check('E1.1c ' + p.page + ' 页面词表读文件且与 reasons.json 一致', vocabOk, 'state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
+      // 收集可见短形（.bd-unavailable）文本，供 v1.6 预置项 E7.6 汇总判定（不计入 judged）
+      if (want('E7')) {
+        const shortExpr = "(function(){var els=Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable'));var out=[];els.forEach(function(n){if(!n.getClientRects().length)return;var cs=getComputedStyle(n);if(cs.display==='none'||cs.visibility==='hidden')return;out.push({code:n.getAttribute('data-unavailable')||'',text:(n.textContent||'').replace(/\\s+/g,' ').trim()})});return JSON.stringify(out)})()"
+        shortProbe.push({ page: p.page, items: JSON.parse(String(await evaluate(shortExpr))) })
+      }
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
       const M = Number(b.count); const N2 = Number(b.total)
@@ -496,7 +505,28 @@ try {
       check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
   }
-  if (want('E7')) check('E7.6 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
+  if (want('E7')) check('E7.7 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
+  // E7.6（v1.6 条文预置，不计入 judged）：短形可见文本必须同时含「标记词」与「D 编号」，形如 未采集 · D5；
+  // 只写「未」或只写「D5」都算信息不足（QA 03:49 变异实测：charAt(0) 能让 E7.4 全绿）
+  if (want('E7')) {
+    const MARKERS = ['未采集', '未接入']
+    let badShort = 0; let allCount = 0; const badSamples = []
+    for (const sp of shortProbe) {
+      let firstSample = ''
+      for (const it of sp.items) {
+        allCount += 1
+        const t = String(it.text || '')
+        const mark = MARKERS.some((w) => t.indexOf(w) >= 0)
+        const dnum = /D(?:[1-9]|1[01])(?!\d)/.test(t)
+        if (!firstSample) firstSample = t
+        if (!mark || !dnum) { badShort += 1; if (badSamples.length < 3) badSamples.push(sp.page + ':' + t) }
+      }
+      const cp = Array.from(String(firstSample).split(' ').join('')).length
+      const note = sp.items.length === 0 ? '(无可见短形)' : JSON.stringify(firstSample)
+      console.log('  E7.6 预置 ' + sp.page + ' short=' + note + ' mark=' + MARKERS.some((w) => firstSample.indexOf(w) >= 0) + ' dnum=' + /D(?:[1-9]|1[01])(?!\d)/.test(firstSample) + ' inline=' + cp + 'cp')
+    }
+    checkPre('E7.6 短形必须同时含标记词与 D 编号（v1.6 预置，不计入 judged）', badShort === 0 && allCount > 0, '可见短形=' + allCount + ' bad=' + badShort + (badSamples.length ? ' 例=[' + badSamples.join(' | ') + ']' : ''))
+  }
 
   const e11RedFinal = failures.filter((x) => String(x).startsWith('E1.1')).length
   if (want('E4') && (!want('E1.1') || e11RedFinal > 0)) {
@@ -537,7 +567,8 @@ try {
   console.log('')
   console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
   // judged = 实跑并给出结论的判据条数；skipped = 未接线（逐条写明批次）；两者相加 = 判据总数
-  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  skipped=' + skips.length + '  total=' + (checks + skips.length))
+  // 尾行三数分离：judged=已判条文（19 条口径）；preinstall=v1.6 预置（不计入 judged）；skipped=未接线/需注入
+  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
   if (jsonOut) console.log(JSON.stringify({ checks, failures, skips }))
   process.exitCode = failures.length ? 1 : 0
 } finally {
