@@ -168,25 +168,22 @@
     var map = BLOCK_MAP[page] || {}
     var absent = list.filter(function (b) { return b.source === 'absent' })
     // 归因口径：该块选择器命中元素自身或其后代含 .bd-unavailable 即算「已归因」
-    var un = absent.filter(function (b) {
-      // 主路径：块容器上的 data-block="<块 id>"（Lead P2 第 6 件硬要求，机检可 grep）；
-      // 兜底：老选择器表（仅为未加属性的历史页保命，gate 的 E3.0 会把缺属性的块直接判红）
-      var el = document.querySelector('[data-block="' + b.id + '"]') || (map[b.id] ? document.querySelector(map[b.id]) : null)
-      if (!el) return false
-      // 口径（Lead 2026-11-25T03:20）：absent 块的分子只数「未采集」类节点；
-      // D1/D11 的「未接入」是另一类（实体/审批契约未实现），不得计入 absent 分子
-      var NOT_COUNTED = { D1: 1, D11: 1 }
-      var own = el.classList.contains('bd-unavailable') ? el : el.querySelector('.bd-unavailable')
-      var found = own ? [own] : Array.prototype.slice.call(el.querySelectorAll('.bd-unavailable'))
-      return found.some(function (n) {
-        var code = n.getAttribute('data-unavailable')
-        if (!code || NOT_COUNTED[code]) return false
-        // 必须可见（E3 口径：可见的未采集节点才算该块已呈现）
-        if (!n.getClientRects().length) return false
-        var st = window.getComputedStyle(n)
-        return st.display !== 'none' && st.visibility !== 'hidden'
-      })
+    // 归因口径（Lead 2026-11-25T04:05 第 ⑤ 条）：按「最近的 data-block 祖先」归因，只数可见节点。
+    // 嵌套块（如 member-head 内含 member-avatar）因此不会双重计数：节点只归属最近的那个块。
+    var NOT_COUNTED = { D1: 1, D11: 1 }
+    var attributed = {}
+    Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable')).forEach(function (n) {
+      var code = n.getAttribute('data-unavailable')
+      if (!code || NOT_COUNTED[code]) return
+      if (!n.getClientRects().length) return
+      var st = window.getComputedStyle(n)
+      if (st.display === 'none' || st.visibility === 'hidden') return
+      var host = n.parentElement
+      while (host && !(host.hasAttribute && host.hasAttribute('data-block'))) host = host.parentElement
+      if (!host) return
+      attributed[host.getAttribute('data-block')] = true
     })
+    var un = absent.filter(function (b) { return attributed[b.id] === true })
     var missing = absent.filter(function (b) { return un.indexOf(b) < 0 }).map(function (b) { return b.id })
     bannerState = { total: list.length, count: un.length, ids: un.map(function (b) { return b.id }), absent: absent.length, missing: missing }
     var d = un.map(function (b) { return b.id }).join('/')

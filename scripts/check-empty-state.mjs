@@ -25,7 +25,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--file <path>'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--file <path>', '--attrib-map'],
   description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -41,7 +41,8 @@ const argv = guardArgs({
     '--touch': '启用 touch 模拟',
     '--json': '输出机器可读汇总',
     '--inject': '故障注入：live503（只给 E5 用，模拟 /api/live 读取失败）',
-    '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）'
+    '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）',
+    '--attrib-map': '打印每页 .bd-unavailable 节点的最近 data-block 祖先与可见性（交叉验证用，不参与判定）'
   }
 })
 
@@ -358,6 +359,8 @@ try {
     { page: 'overview', path: '/' },
     { page: 'tasks', path: '/?view=tasks' },
     { page: 'workitem', path: '/workitem?id=wi-demo-1' },
+    // Lead 04:05 第 ③ 条：workitem 的默认 id 路径（task-1）同样要求甘特块出现可见 .bd-unavailable
+    { page: 'workitem-task1', path: '/workitem', blocks: 'workitem' },
     { page: 'member', path: '/member?id=writer' }
   ]
   let allNodes = 0
@@ -454,7 +457,8 @@ try {
     }
     if (want('E3')) {
       // E3（P2 已接线）：页内 banner。分母=块清单该页块数，分子=块数（非节点数）
-      const list = Array.isArray(BLOCKS_DOC[p.page]) ? BLOCKS_DOC[p.page] : []
+      const listKey = p.blocks || p.page
+      const list = Array.isArray(BLOCKS_DOC[listKey]) ? BLOCKS_DOC[listKey] : []
       const total = list.length
       const absent = list.filter((b) => b.source === 'absent').length
       // banner 由轮询重算，首测可能落在一次重渲染中间 -> missing 非空时等一轮再取一次（与 0 节点重试同策略）
@@ -482,6 +486,10 @@ try {
         const shortExpr = "(function(){var els=Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable'));var out=[];els.forEach(function(n){if(!n.getClientRects().length)return;var cs=getComputedStyle(n);if(cs.display==='none'||cs.visibility==='hidden')return;out.push({code:n.getAttribute('data-unavailable')||'',text:(n.textContent||'').replace(/\\s+/g,' ').trim()})});return JSON.stringify(out)})()"
         shortProbe.push({ page: p.page, items: JSON.parse(String(await evaluate(shortExpr))) })
       }
+      if (process.argv.includes('--attrib-map')) {
+        const amExpr = "(function(){var out=[];document.querySelectorAll('.bd-unavailable').forEach(function(n){var h=n.parentElement;while(h&&!(h.hasAttribute&&h.hasAttribute('data-block')))h=h.parentElement;out.push({id:n.getAttribute('data-unavailable'),blk:h?h.getAttribute('data-block'):null,vis:n.getClientRects().length>0,t:(n.textContent||'').replace(/\\s+/g,' ').slice(0,26)})});return JSON.stringify(out)})()"
+        console.log('ATTRIB ' + p.page + ' ' + String(await evaluate(amExpr)))
+      }
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
       const M = Number(b.count); const N2 = Number(b.total)
@@ -497,6 +505,14 @@ try {
       let carrier = JSON.parse(String(await evaluate(carrierExpr)))
       if (!carrier.demo) { await sleep(300); carrier = JSON.parse(String(await evaluate(carrierExpr))) }
       demoNoteTotal += carrier.demo
+      // E3.0b（Lead 04:05 第 ⑤ 条）：归因只数可见节点，且按最近 data-block 祖先；仅靠 hidden 节点"凑到"的块必须为 0
+      const attribExpr = "(function(){var out={vis:{},hid:{}};document.querySelectorAll('.bd-unavailable').forEach(function(n){var h=n.parentElement;while(h&&!(h.hasAttribute&&h.hasAttribute('data-block')))h=h.parentElement;var id=h?h.getAttribute('data-block'):null;if(!id)return;var code=n.getAttribute('data-unavailable')||'';if(code==='D1'||code==='D11')return;var v=n.getClientRects().length>0;var cs=window.getComputedStyle(n);if(v&&(cs.display==='none'||cs.visibility==='hidden'))v=false;out[v?'vis':'hid'][id]=true});return JSON.stringify({vis:Object.keys(out.vis),hid:Object.keys(out.hid)})})()"
+      const attrib = JSON.parse(String(await evaluate(attribExpr)))
+      const absentIds = (list || []).filter((x) => x.source === 'absent').map((x) => x.id)
+      // 只看本页 absent 块：其它页残留的 hidden 节点与本页归因无关（tasks 页 absent=0，overview 残影不计）
+      const hiddenOnly = attrib.hid.filter((id) => absentIds.indexOf(id) >= 0 && attrib.vis.indexOf(id) < 0)
+      const visMissing = absentIds.filter((id) => attrib.vis.indexOf(id) < 0)
+      check('E3.0b ' + p.page + ' 归因只数可见节点且按最近 data-block 祖先（hidden 计入=0）', hiddenOnly.length === 0 && visMissing.length === 0, 'vis=' + attrib.vis.length + ' hiddenOnly=' + hiddenOnly.length + ' 缺可见=[' + visMissing.join(',') + ']')
       check('E3.2 ' + p.page + ' data-unavailable-count 等于页面分子（与 E3.3 的 absent 对账互补）/ total 等于块数 / 载体类名', !!m && Number(b.count) === Number(m[2]) && Number(b.total) === total && carrier.ok, 'count=' + b.count + ' 分子=' + (m ? m[2] : '-') + ' total=' + b.total + ' blocks=' + total + ' carrier=' + carrier.cls + ' carrierOk=' + carrier.ok + ' demoNote=' + carrier.demo)
       // E6（P3 已接线）：E6.1 无源块不得渲染成 0（必须出现「未采集」）；E6.2 有源计数块真 0 必须显示 0（不得写未采集）
       if (want('E6')) {

@@ -154,7 +154,7 @@
 </div>
 <div class="bd-wi-page-gantt-wrap">
 <div class="bd-wi-page-gantt" id="bd-wi-page-gantt" role="img" aria-label="大任务甘特图"></div>
-<p class="bd-chart-note" id="bd-wi-gantt-note"></p>
+<p class="bd-chart-note" id="bd-wi-gantt-note"><span data-gap="D8" data-gap-label="甘特未绘制：真实首末消息时间"></span></p>
 </div>
 <div class="bd-wi-tablewrap" id="bd-wi-page-tablewrap" hidden="">
 <p class="bd-wi-tablehint">表格可横向滚动 · 首列固定</p>
@@ -467,7 +467,8 @@
     var realRows = rows.filter(function (r) { return r.start && r.end })
     if (!realRows.length) {
       host.innerHTML = '<p class="bd-wi-empty">无时间数据：该 workitem 无关联消息（firstAt/latestAt ' + window.BD2Gap.reason('D8') + '），不伪造时间轴。</p>'
-      if (note) note.textContent = '甘特未绘制：真实首末消息时间' + window.BD2Gap.reason('D8') + '（不合成、不伪造）'
+      // Lead 04:05 第 ③ 条：真实数据路径（task-1）同样必须落可见 .bd-unavailable，不能退化成裸文本
+      if (note) note.innerHTML = window.BD2Gap.a('D8', '甘特未绘制：真实首末消息时间') + '（不合成、不伪造）'
       return
     }
     if (!window.echarts) return
@@ -598,7 +599,8 @@
     var wfsub = $('#bd-wi-sec-workflow .bd-wi-secsub'); if (wfsub) wfsub.textContent = '工作流' + window.BD2Gap.reason('D8') + '（workItems 契约未实现 · KNOWN_ISSUES D1）；不按消息推断'
     var g = $('#bd-wi-page-gantt'); if (g) g.innerHTML = '<p class="bd-wi-empty">无时间数据：workItems 契约未实现（KNOWN_ISSUES D1），不伪造时间轴。</p>'
     var tw = $('#bd-wi-page-tablewrap'); if (tw) tw.innerHTML = '<p class="bd-wi-empty">表格' + window.BD2Gap.reason('D8') + '（workItems 契约未实现 · KNOWN_ISSUES D1）；不显示示意行。</p>'
-    var gn = $('#bd-wi-gantt-note'); if (gn) gn.textContent = '甘特未绘制：真实首末消息时间' + window.BD2Gap.reason('D8') + '（不伪造时间轴）'
+    // Lead 04:05 第 ③ 条：甘特块在 task-1 与 wi-demo-1 两条 id 路径都必须有可见 .bd-unavailable 节点
+    var gn = $('#bd-wi-gantt-note'); if (gn) gn.innerHTML = window.BD2Gap.a('D8', '甘特未绘制：真实首末消息时间')
     var board = $('.bd-wi-board'); if (board) board.innerHTML = '<div class="bd-wi-unlinked"><b>未拆解</b><span class="bd-wi-empty">拆解' + window.BD2Gap.reason('D8') + '（workItems 契约未实现 · KNOWN_ISSUES D1）；不显示示意行。</span></div>'
     var ev = $('#bd-wi-evidence-list'); if (ev) ev.innerHTML = '<p class="bd-wi-empty">时间线证据' + window.BD2Gap.reason('D8') + '（workItems 契约未实现 · KNOWN_ISSUES D1）</p>'
     var est = $('.bd-wi-estimate span'); if (est) est.textContent = 'estimate：' + window.BD2Gap.reason('D8') + '（workItems 契约未实现 · KNOWN_ISSUES D1） · basis：— · coverage：—；不显示示意数字'
