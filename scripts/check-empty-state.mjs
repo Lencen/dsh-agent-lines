@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * scripts/check-empty-state.mjs — 0.14.3 空态判据
- * 判据版本：CRITERIA-0.14.3.md v1.1 冻结 2026-11-25T02:25:00，md5 eadd16804d8ac3cf78e2afdc395e0f59，434 行 / 19 条
- * 块清单：criteria/empty-state-blocks.json md5 4977d6d568523151497ae1c747309a0a
+ * 本脚本对齐判据：CRITERIA-0.14.3 的 E1–E7 各条（条文以 QA 现行件为准，本脚本不写死判据 md5/行数——
+ * 那是会变的值，写死只会过期；事实源 md5 由运行时打印，见下方「事实源」两行）。
  *
- * P1 已接线：E1.1 / E1.2(含 selftest) / E1.3 / E1.4 / E2.1 / E2.2 / E4 / E7.1–E7.5
- * 未接线（后续批次，打印 SKIP 并注明批次，不计 PASS）：E3 顶部总述(P2) / E5 读取失败注入(P4) / E6 0≠未采集(P3)
+ * 已接线：E1.1–E1.4 / E1.5 / E2.1–E2.2 / E3.0–E3.4 / E4 / E5.1–E5.2(需 --inject=live503) /
+ *         E6.1–E6.2 / E7.0–E7.7；v1.6 预置：E7.6（短形须含标记词与 D 编号，计入 preinstall，不计入 judged）
+ * 未接线：无（E5 未注入时逐条 SKIP 并写明所需参数）
  *
  * 用法：
  *   node scripts/check-empty-state.mjs .
@@ -25,7 +26,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
   known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--file <path>'],
-  description: '空态判据 E1/E2/E4/E7（0.14.3 契约 CRITERIA-0.14.3 v1.1，md5 eadd1680）',
+  description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
     'node scripts/check-empty-state.mjs --only E1.1,E2.1',
