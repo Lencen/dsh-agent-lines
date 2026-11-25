@@ -325,19 +325,30 @@ try {
       // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
       // 改为 readyState=complete + body 有子节点 + 页面锚点存在；缺口节点另由 0 节点重试（__retry）处理
       await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view") && document.body.getAttribute("data-gap-ready") === "1"', 120, 250)
-      // 稳定性取样（Lead 03:07 ② / QA 06）：.bd-unavailable 计数连续两帧一致才定论，
-      // 避免「fill() 还在补节点」时采到偏小的数（曾出现 overview 5 vs 实际 9 的口径差）
+      // 取样窗口（QA 2026-11-26 05:26 定责）：overview 在 ~440ms 还是 0，~690ms 才涨到 9（其它视图的隐藏节点后进 DOM）。
+      // 旧判据「连续两帧相同」最早 250~500ms 就 break，只验到当前视图那 5 个 -> 覆盖 5/9。
+      // 新判据：连续 3 帧相同 **且** 已过 >=1200ms 才定论；同时记 early（首个样本）与 settled（定论样本），
+      // 两者不同即在判定行留「竞态留痕」（可观测的取样效应，R18 姊妹条款）。
+      const t0 = Date.now()
       let prev = -1
-      for (let i = 0; i < 12; i++) {
+      let same = 0
+      let early = -1
+      let settled = -1
+      for (let i = 0; i < 16; i++) {
         const c = Number(await evaluate("document.querySelectorAll('.bd-unavailable').length"))
-        if (c === prev && c > 0) break
+        if (early < 0) early = c
+        if (c === prev) same += 1
+        else same = 0
         prev = c
-        await sleep(250)
+        const elapsed = Date.now() - t0
+        if (same >= 2 && elapsed >= 1200) { settled = c; break }
+        await sleep(200)
       }
+      if (settled < 0) settled = prev
       const nodes = JSON.parse(String(await evaluate(COLLECT)))
-      if (nodes.length) return nodes
+      if (nodes.length) return { nodes: nodes, early: early, settled: settled, elapsedMs: Date.now() - t0 }
     }
-    return []
+    return { nodes: [], early: 0, settled: 0, elapsedMs: 0 }
   }
 
   // 事实源锚点（QA 骨架预留位）：判定行必须能看到这两个 md5，便于对上「当时按哪版跑」
@@ -376,7 +387,8 @@ try {
   const shortProbe = []
   let demoNoteTotal = 0
   for (const p of pages) {
-    const nodes = await openPage(p.path)
+    const pageSample = await openPage(p.path)
+    const nodes = pageSample.nodes
     allNodes += nodes.length
     if (!nodes.length) {
       // 注入故障时「无未采集节点」是期望态（节点已被读取失败态替换），不算 E1.1 违规
@@ -394,7 +406,7 @@ try {
         const spec = REASON_MAP[id]
         return !spec || spec.reason !== n.reason
       })
-      check('E1.1 ' + p.page + ' 每处未采集带 data-unavailable + data-reason（值域=reasons.json）', bad.length === 0, 'nodes=' + nodes.length + ' bad=' + bad.length + (bad[0] ? ' 首例=' + bad[0].id + '/' + bad[0].reason : ''))
+      check('E1.1 ' + p.page + ' 每处未采集带 data-unavailable + data-reason（值域=reasons.json）', bad.length === 0, 'nodes=' + nodes.length + ' nodes@early(0.2s)=' + pageSample.early + ' nodes@settled(' + (pageSample.elapsedMs / 1000).toFixed(1) + 's)=' + pageSample.settled + (pageSample.early !== pageSample.settled ? ' 竞态留痕=是' : '') + ' bad=' + bad.length + (bad[0] ? ' 首例=' + bad[0].id + '/' + bad[0].reason : ''))
     }
     if (want('E1.3')) {
       const bad = nodes.filter((n) => {
