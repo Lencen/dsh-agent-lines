@@ -132,7 +132,9 @@ try {
   setBoard({ ...board, tasks: 5 })
   exceptions.length = 0
   await load('count')
-  await waitFor('!!DATA.tasksDiagnostic && (DATA.missions||[]).length === 0', 40, 250)
+  // 就绪判据要等到「被断言的那个内容」出现，而不是等它的代理（tasksDiagnostic 非空）：
+  // 曾出现 1/3 轮 timesDiagnostic 已存在但文案还没写全 -> 判定行 FAIL，复跑又 PASS 的 flake。
+  await waitFor('!!DATA.tasksDiagnostic && (DATA.missions||[]).length === 0 && /缺少任务明细/.test(String(DATA.tasksDiagnostic))', 40, 250)
   check('计数快照：tasksDiagnostic 可见', /缺少任务明细/.test(String(await evaluate('DATA.tasksDiagnostic'))))
   check('计数快照：页面提示缺少明细', /缺少任务明细/.test(String(await evaluate('(document.querySelector("#missions")||{}).textContent'))))
   check('计数快照：不伪造任务', await evaluate('(DATA.missions||[]).length') === 0)
