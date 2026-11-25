@@ -198,7 +198,20 @@ async function acquireLock (timeoutMs) {
       writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' })
       return () => { try { unlinkSync(LOCK_FILE) } catch {} }
     } catch (e) {
-      if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '）')
+      // 僵尸锁自愈（本次实测踩到）：持锁 pid 已不存在 -> 直接清掉重试，避免一次超时中断把后续门禁全锁死。
+      // 只有「pid 明确不存活」才清；读不到 pid / pid 存活一律按占用等待，不抢别人的锁。
+      let holder = -1
+      try { holder = Number(String(readFileSync(LOCK_FILE, 'utf8')).trim()) } catch {}
+      if (Number.isInteger(holder) && holder > 0) {
+        let alive = true
+        try { process.kill(holder, 0) } catch (err) { alive = err.code === 'EPERM' }
+        if (!alive) {
+          try { unlinkSync(LOCK_FILE) } catch {}
+          console.log('INFO 清理僵尸 chrome 锁（持锁 pid=' + holder + ' 已不存在）：' + LOCK_FILE)
+          continue
+        }
+      }
+      if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
       await new Promise((r) => setTimeout(r, 200))
     }
   }
@@ -329,24 +342,29 @@ try {
       // 旧判据「连续两帧相同」最早 250~500ms 就 break，只验到当前视图那 5 个 -> 覆盖 5/9。
       // 新判据：连续 3 帧相同 **且** 已过 >=1200ms 才定论；同时记 early（首个样本）与 settled（定论样本），
       // 两者不同即在判定行留「竞态留痕」（可观测的取样效应，R18 姊妹条款）。
+      // R30（Lead 2026-11-26T05:29）：就绪/稳定态判据必须有最小等待下界，且判定行必须双印取样时刻。
+      // 「中间态」与「稳态」同形则漏检不可见 -> 固定采两帧：t>=500ms 与 t>=2000ms，并记总帧数。
+      // 两者不同即证明存在竞态窗口（留痕，不判红）。
       const t0 = Date.now()
-      let prev = -1
+      let at05 = -1
+      let at20 = -1
+      let frames = 0
+      let last = -1
       let same = 0
-      let early = -1
-      let settled = -1
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 20; i++) {
         const c = Number(await evaluate("document.querySelectorAll('.bd-unavailable').length"))
-        if (early < 0) early = c
-        if (c === prev) same += 1
-        else same = 0
-        prev = c
+        frames += 1
+        last = c
+        if (c === last && i > 0) same += 1
         const elapsed = Date.now() - t0
-        if (same >= 2 && elapsed >= 1200) { settled = c; break }
+        if (at05 < 0 && elapsed >= 500) at05 = c
+        if (elapsed >= 2000) { at20 = c; break }
         await sleep(200)
       }
-      if (settled < 0) settled = prev
+      if (at05 < 0) at05 = last
+      if (at20 < 0) at20 = last
       const nodes = JSON.parse(String(await evaluate(COLLECT)))
-      if (nodes.length) return { nodes: nodes, early: early, settled: settled, elapsedMs: Date.now() - t0 }
+      if (nodes.length) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }
     }
     return { nodes: [], early: 0, settled: 0, elapsedMs: 0 }
   }
@@ -406,7 +424,7 @@ try {
         const spec = REASON_MAP[id]
         return !spec || spec.reason !== n.reason
       })
-      check('E1.1 ' + p.page + ' 每处未采集带 data-unavailable + data-reason（值域=reasons.json）', bad.length === 0, 'nodes=' + nodes.length + ' nodes@early(0.2s)=' + pageSample.early + ' nodes@settled(' + (pageSample.elapsedMs / 1000).toFixed(1) + 's)=' + pageSample.settled + (pageSample.early !== pageSample.settled ? ' 竞态留痕=是' : '') + ' bad=' + bad.length + (bad[0] ? ' 首例=' + bad[0].id + '/' + bad[0].reason : ''))
+      check('E1.1 ' + p.page + ' 每处未采集带 data-unavailable + data-reason（值域=reasons.json）', bad.length === 0, 'nodes=' + nodes.length + ' nodes@0.5s=' + pageSample.at05 + ' nodes@2s=' + pageSample.at20 + ' frames=' + pageSample.frames + (pageSample.at05 !== pageSample.at20 ? ' 竞态留痕=是（0.5s 与 2s 不同）' : ' 竞态留痕=否') + ' bad=' + bad.length + (bad[0] ? ' 首例=' + bad[0].id + '/' + bad[0].reason : ''))
     }
     if (want('E1.3')) {
       const bad = nodes.filter((n) => {
