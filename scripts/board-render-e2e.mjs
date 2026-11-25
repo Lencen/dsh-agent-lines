@@ -94,6 +94,14 @@ try {
     }
     return false
   }
+  // 结构信号「成立」后再稳一段复验：load/轮询期间 DATA 可能被并发响应改写，
+  // 一次性 evaluate 会把过渡态当结论（QA 复现的「对象 map 快照」两条 flake 即此形状）。
+  // 只在信号成立后 600ms 仍成立才判绿；始终不成立仍报红（不放宽断言，只消除取样竞态）。
+  const confirm = async (expression, settleMs = 600) => {
+    if (!(await waitFor(expression, 40, 250))) return false
+    await sleep(settleMs)
+    return (await evaluate(expression).catch(() => false)) === true
+  }
   const load = async (query) => {
     await send('Page.navigate', { url: url + '?v=' + query })
     for (let i = 0; i < 80; i++) { const ready = await evaluate('typeof DATA !== "undefined" && typeof DATA.missions !== "undefined"').catch(() => false); if (ready === true) break; await sleep(250) }
@@ -103,7 +111,7 @@ try {
   await load('array')
   // 高负载下 DATA 先定义、missions 稍后填充；按结构信号等到位再断言（不改断言数）
   await waitFor('(DATA.missions||[]).length === 5', 40, 250)
-  check('数组快照：任务 5 条', await evaluate('(DATA.missions||[]).length') === 5)
+  check('数组快照：任务 5 条', await confirm('(DATA.missions||[]).length === 5'))
   check('数组快照：无渲染异常', !(await evaluate('DATA.renderError||null')))
   check('数组快照：协作流程 7 阶段', (await evaluate('(DATA.stages||[]).length')) === 7)
   check('数组快照：任务页非空', /任务 5/.test(String(await evaluate('(document.querySelector("#missions")||{}).textContent'))))
@@ -124,8 +132,8 @@ try {
   exceptions.length = 0
   await load('object')
   await waitFor('(DATA.missions||[]).length === 5 && DATA.tasksShape === "object"', 40, 250)
-  check('对象 map 快照：任务 5 条', await evaluate('(DATA.missions||[]).length') === 5)
-  check('对象 map 快照：tasksShape=object', await evaluate('DATA.tasksShape') === 'object')
+  check('对象 map 快照：任务 5 条', await confirm('(DATA.missions||[]).length === 5'))
+  check('对象 map 快照：tasksShape=object', await confirm('DATA.tasksShape === "object"'))
   check('对象 map 快照：无渲染异常', !(await evaluate('DATA.renderError||null')))
   check('对象 map 快照：无 console 异常', exceptions.length === 0)
 
