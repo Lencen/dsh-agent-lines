@@ -81,12 +81,24 @@ if (blockedHit) {
 
 if (openHit) {
   const info = doc.batches[openHit] || {}
-  const conds = Array.isArray(doc.p2_close_conditions) ? doc.p2_close_conditions : (Array.isArray(info.close_conditions) ? info.close_conditions : [])
+  // 字段兼容（Lead 05:02 ①）：closeConditions / close_conditions / p2_close_conditions 按序取第一个数组。
+  // 兼容 per-batch（Lead 实际写法）与 top-level 两种位置；非数组一律视为「没有条件」，不静默当 0 条通过。
+  const pickArray = (...cands) => cands.find((x) => Array.isArray(x)) || []
+  const conds = pickArray(info.closeConditions, info.close_conditions, doc.p2_close_conditions, doc.closeConditions, doc.close_conditions)
   console.log('INFO BATCH 批次 ' + openHit + ' 未关闭，允许提交；关闭条件 ' + conds.length + ' 条：')
   conds.forEach((c, i) => console.log('  ' + (i + 1) + ') ' + c))
   if (Array.isArray(info.blocked_by) && info.blocked_by.length) console.log('  blocked_by: ' + info.blocked_by.join(' / '))
-  console.log('INFO BATCH 闸门文件 md5=' + md5 + '，updatedAt=' + (doc.updatedAt || '?'))
+  // 0 条时必须显式告警（Lead 05:02 ②）：open 却没有关闭条件 = 判据缺口，不许静默空转
+  if (conds.length === 0) {
+    console.log('WARN BATCH 批次 ' + openHit + ' 为 open 但没有关闭条件（判据缺口）：检查 batches.' + openHit + '.closeConditions / close_conditions 是否为数组')
+  }
+  console.log('INFO BATCH 闸门文件 md5=' + md5 + '，updatedAt=' + (doc.updatedAt || '?') + '，conditions=' + conds.length)
   process.exit(0)
 }
 
-console.log('INFO BATCH 触及批次 ' + touched.join('/') + ' 均为已放行状态（' + touched.map((b) => b + '=' + ((doc.batches[b] || {}).state || '?')).join(' ') + '）' + stamp)
+const passedConds = touched.map((b) => {
+  const info = doc.batches[b] || {}
+  const pickArray = (...cands) => cands.find((x) => Array.isArray(x)) || []
+  return pickArray(info.closeConditions, info.close_conditions, doc.p2_close_conditions, doc.closeConditions, doc.close_conditions).length
+})
+console.log('INFO BATCH 触及批次 ' + touched.join('/') + ' 均为已放行状态（' + touched.map((b) => b + '=' + ((doc.batches[b] || {}).state || '?')).join(' ') + '）conditions=' + passedConds.join('/') + stamp)
