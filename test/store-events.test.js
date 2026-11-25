@@ -63,15 +63,18 @@ test('failed messages are queryable by state and counted', () => {
   } finally { cleanup() }
 })
 
-test('expired message gets an expired event', async () => {
+test('expired message gets an expired event', () => {
   const { store, cleanup } = tempStore()
   try {
-    acquire(store, 'frontend', 'i-a')
-    acquire(store, 'backend', 'i-b')
-    const sent = store.send({ agentId: 'agent-demo', fromLine: 'frontend', to: 'backend', text: 'ttl', ttlMs: 5 })
-    store.claim({ agentId: 'agent-demo', line: 'backend', instanceId: 'i-b', limit: 10 })
-    await new Promise(resolve => setTimeout(resolve, 20))
-    store.claim({ agentId: 'agent-demo', line: 'backend', instanceId: 'i-b', limit: 10, claimTimeoutMs: 0 })
+    // 显式注入 now（store 每个 API 都支持），把「5ms TTL + 真实 sleep(20)」的时序竞态去掉：
+    // 全量 node --test 并行跑时一次 claim 可能已过 TTL，导致消息被直接判 expired、事件序列少两条（真实 flake）。
+    // 断言不变，只是把时间变成确定值。
+    const t0 = 1700000000000
+    store.acquire({ agentId: 'agent-demo', line: 'frontend', sessionId: 'sess-frontend', instanceId: 'i-a', ttlMs: 600000, now: t0 })
+    store.acquire({ agentId: 'agent-demo', line: 'backend', sessionId: 'sess-backend', instanceId: 'i-b', ttlMs: 600000, now: t0 })
+    const sent = store.send({ agentId: 'agent-demo', fromLine: 'frontend', to: 'backend', text: 'ttl', ttlMs: 1000, now: t0 })
+    store.claim({ agentId: 'agent-demo', line: 'backend', instanceId: 'i-b', limit: 10, now: t0 + 10 })
+    store.claim({ agentId: 'agent-demo', line: 'backend', instanceId: 'i-b', limit: 10, claimTimeoutMs: 0, now: t0 + 2000 })
     const states = store.eventsForMessage(sent.id).map(e => e.state)
     assert.deepEqual(states, ['queued', 'claimed', 'queued', 'expired'])
   } finally { cleanup() }
