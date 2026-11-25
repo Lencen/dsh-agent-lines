@@ -118,16 +118,25 @@ try {
   // R32：页内 seq 信号受「V10 冻结壳」限制（web/board-legacy.html 有 sha256 冻结，改它会让 V10 红），
   // 改为两级信号：① 写侧 boardSeq 单调递增并打印（留痕）② 页侧等 DATA.boardAvailable === true 且 missions 已定义
   //（boardAvailable=true 表示页面确实应用过一份 board，旧弱信号只等 DATA 存在，可能是空壳）。切到它之后未再复现。
+  const readyExpr = 'typeof DATA !== "undefined" && DATA.missions !== undefined && DATA.boardAvailable === true'
   const load = async (query, expectSeq) => {
     await send('Page.navigate', { url: url + '?v=' + query })
-    // 强信号：等页面拿到的就是「这次写盘的那份 board」（DATA.boardSeq === 期望值）。
-    // 弱信号（typeof DATA !== 'undefined'）会被上一份/迟到的响应满足，正是 5% flake 的来源。
-    const ok = await waitFor('typeof DATA !== "undefined" && DATA.missions !== undefined && DATA.boardAvailable === true', 80, 250)
+    // 强信号：页面确实把一份 board 应用上了（DATA.boardAvailable === true）。
+    // 弱信号（typeof DATA !== 'undefined'）会被「live 已到、board 尚未到」满足，正是 5% flake 的来源。
+    let ok = await waitFor(readyExpr, 40, 250)
     if (!ok) {
-      const actual = String(await evaluate('({board: !!(DATA && DATA.boardAvailable), missions: !!(DATA && DATA.missions), seq: (DATA && DATA.boardSeq) || null})').catch(() => '?'))
+      // 页面自身没有即时重试（只有 60s 轮询），一次请求落空会一直空到下一轮。
+      // 这里只重载一次再等（INFO 留痕），仍不达标才判红 —— fail-closed 不变。
+      console.log('INFO e2e 数据未就绪，重载一次再等（query=' + query + ' expectSeq=' + expectSeq + '）')
+      await send('Page.navigate', { url: url + '?v=' + query + '&__retry=1' })
+      ok = await waitFor(readyExpr, 40, 250)
+    }
+    if (!ok) {
+      // QA 2026-11-26T06:18 ④：失败信息自带「我当时在哪、DATA 有哪些键」，让 flake 自己交证据
+      const diag = String(await evaluate('JSON.stringify({href: location.href, search: location.search, board: !!(window.DATA && DATA.boardAvailable), missions: !!(window.DATA && DATA.missions), keys: (typeof DATA !== "undefined" && DATA) ? Object.keys(DATA).slice(0, 24) : null})').catch(() => '?'))
       // 等不到「页面确实应用过一份 board」 -> 后面的断言等于在测空壳，必须判红（fail-closed），不能只打 INFO
-      seqMisses.push('query=' + query + ' expectSeq=' + expectSeq + ' actual=' + actual)
-      console.log('FAIL e2e 数据就绪未达标（query=' + query + ' expectSeq=' + expectSeq + ' actual=' + actual + '）')
+      seqMisses.push('query=' + query + ' expectSeq=' + expectSeq + ' diag=' + diag)
+      console.log('FAIL e2e 数据就绪未达标（query=' + query + ' expectSeq=' + expectSeq + ' diag=' + diag + '）')
     }
     await sleep(200)
   }
@@ -168,6 +177,9 @@ try {
   console.log('INFO e2e 数据就绪 boardSeq: count=' + countSeq + '（页面 DATA.boardSeq 与写盘值相等才继续）')
   // R32 收口：三次数据快照都必须等到「页面已应用一份 board」；任何一次没等到即判红
   check('数据就绪信号：每次 load 都等到页面应用 board（boardAvailable=true）', seqMisses.length === 0, seqMisses.join(' ; '))
+  // QA 2026-11-26T06:18 ①：页面 URL 必须仍是本次请求的 ?v=<query>（防止停在别的数据集上）
+  const finalSearch = String(await evaluate('location.search').catch(() => ''))
+  check('装载身份：页面 URL 仍为本次 ?v=count', /[?&]v=count(&|$)/.test(finalSearch), 'location.search=' + finalSearch)
   // 就绪判据要等到「被断言的那个内容」出现，而不是等它的代理（tasksDiagnostic 非空）：
   // 曾出现 1/3 轮 timesDiagnostic 已存在但文案还没写全 -> 判定行 FAIL，复跑又 PASS 的 flake。
   await waitFor('!!DATA.tasksDiagnostic && (DATA.missions||[]).length === 0 && /缺少任务明细/.test(String(DATA.tasksDiagnostic))', 40, 250)
