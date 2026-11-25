@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, basename } from 'node:path'
 import { LineStore } from '../lib/store.js'
 import { startBoardServer } from '../lib/board-server.js'
 import { guardArgs } from './lib/args-guard.mjs'
@@ -184,7 +184,22 @@ for (const label of ['manager', 'writer', 'editor']) {
 }
 store.send({ agentId: 'agent-deepseek', fromLine: 'manager', to: 'writer', text: '空态门禁用例：写第一章', kind: 'task', taskRef: 'T-ES' })
 store.close()
-writeFileSync(join(dir, 'team-board.json'), JSON.stringify({ schemaVersion: 1, protocolVersion: '0.4', available: true, manager: { line: 'manager', sessionId: 'sess-manager', role: 'lead' }, generatedAt: Date.now(), tasks: [], members: [] }))
+// R18：夹具必须确定性 —— generatedAt 用固定常数，不用 Date.now()/toISOString()，否则两次连跑指纹不同
+const BOARD_FIXTURE = {
+  schemaVersion: 1,
+  protocolVersion: '0.4',
+  available: true,
+  manager: { line: 'manager', sessionId: 'sess-manager', role: 'lead' },
+  generatedAt: 1764000000000,
+  tasks: [{ id: 't1', revision: 1, subject: '任务一', status: 'in_progress', blockedBy: [], ownerName: 'writer', ownerLine: 'writer' }],
+  members: [{ name: 'manager', role: 'lead', status: 'active' }]
+}
+const boardFixtureText = JSON.stringify(BOARD_FIXTURE)
+writeFileSync(join(dir, 'team-board.json'), boardFixtureText)
+// R31：夹具指纹与数字同印 —— 让别的门禁能证明「跑的是同一份夹具」，md5 按内容算（不按路径）
+console.log('INFO fixture team-board.json md5=' + createHash('md5').update(boardFixtureText).digest('hex').slice(0, 8) +
+  ' tasks=' + BOARD_FIXTURE.tasks.length + ' members=' + BOARD_FIXTURE.members.length + ' lines=0' +
+  ' ｜ pages=5（overview,tasks,workitem,workitem-task1,member） ｜ db=' + basename(dbPath) + ' ｜ teamRoot=TEAM.md+registry.json')
 
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true, injectLive503: injectArg === 'live503' })
 // CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
