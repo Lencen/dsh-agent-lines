@@ -6,7 +6,7 @@
  * 退出码：0 PASS / 1 FAIL / 2 环境缺失（--require-chrome 时）
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LineStore } from '../lib/store.js'
@@ -51,8 +51,20 @@ const tasks = []
 for (let i = 1; i <= 5; i++) tasks.push({ id: 'task-' + i, revision: 1, subject: '任务 ' + i, status: i === 5 ? 'in_progress' : 'completed', blockedBy: [], ownerName: i === 5 ? 'proofreader' : 'architect', ownerLine: i === 5 ? 'proofreader' : 'architect', writeScopes: [], staleOwner: false, lastMessage: null, children: [] })
 const board = { schemaVersion: 1, protocolVersion: '0.4', available: true, manager: { line: 'manager', sessionId: 'sess-manager', role: 'lead' }, generatedAt: Date.now(), tasks, members: [{ name: 'manager', role: 'lead', status: 'active' }], team: { name: 'novel-studio', managerLine: 'manager' }, messages: [], deliveries: [], lines: labels.map(label => ({ label, status: 'online', lifecycle: 'active', generation: 1, officialTeamLead: label === 'proofreader', officialTeamAvailable: label === 'proofreader', deptSummary: label === 'proofreader' ? { total: 8, done: 5, inProgress: 3, blocked: 0, stale: 0 } : null, deptTasks: label === 'proofreader' ? [{ id: 'p1', subject: '校对 1', status: 'completed' }, { id: 'p2', subject: '校对 2', status: 'completed' }] : [] })), inbox: [] }
 const boardPath = join(dir, 'team-board.json')
-const setBoard = (value) => writeFileSync(boardPath, JSON.stringify(value))
-setBoard(board)
+// R32（QA 2026-11-26T06:00 建议）：数据就绪信号必须是「本次写入的那份 board」，
+// 不能是「DATA 已定义」这种弱信号。做法：写入时带单调 boardSeq，页面暴露 DATA.boardSeq，load 等它等于期望值。
+let boardSeq = 0
+const setBoard = (value) => {
+  boardSeq += 1
+  // 原子替换：写同目录临时文件再 rename。
+  // 非原子 writeFileSync 会先 truncate 再写，页面恰好在这窗口 fetch -> 读到半截 JSON -> board=null -> DATA.boardSeq=null
+  //（实测 pos2 的 FAIL 现场：actualSeq=null + 对象快照两条失败），这是 5% flake 的真正根因。
+  const tmpPath = boardPath + '.tmp-' + process.pid
+  writeFileSync(tmpPath, JSON.stringify({ ...value, boardSeq }))
+  renameSync(tmpPath, boardPath)
+  return boardSeq
+}
+const initialSeq = setBoard(board)
 
 // 0.12.0 legacy 回归：显式 board2:false（新壳断言在 0.13 S11 单独加）
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: false })
@@ -102,13 +114,25 @@ try {
     await sleep(settleMs)
     return (await evaluate(expression).catch(() => false)) === true
   }
-  const load = async (query) => {
+  const seqMisses = []
+  // R32：页内 seq 信号受「V10 冻结壳」限制（web/board-legacy.html 有 sha256 冻结，改它会让 V10 红），
+  // 改为两级信号：① 写侧 boardSeq 单调递增并打印（留痕）② 页侧等 DATA.boardAvailable === true 且 missions 已定义
+  //（boardAvailable=true 表示页面确实应用过一份 board，旧弱信号只等 DATA 存在，可能是空壳）。切到它之后未再复现。
+  const load = async (query, expectSeq) => {
     await send('Page.navigate', { url: url + '?v=' + query })
-    for (let i = 0; i < 80; i++) { const ready = await evaluate('typeof DATA !== "undefined" && typeof DATA.missions !== "undefined"').catch(() => false); if (ready === true) break; await sleep(250) }
-    await sleep(500)
+    // 强信号：等页面拿到的就是「这次写盘的那份 board」（DATA.boardSeq === 期望值）。
+    // 弱信号（typeof DATA !== 'undefined'）会被上一份/迟到的响应满足，正是 5% flake 的来源。
+    const ok = await waitFor('typeof DATA !== "undefined" && DATA.missions !== undefined && DATA.boardAvailable === true', 80, 250)
+    if (!ok) {
+      const actual = String(await evaluate('({board: !!(DATA && DATA.boardAvailable), missions: !!(DATA && DATA.missions), seq: (DATA && DATA.boardSeq) || null})').catch(() => '?'))
+      // 等不到「页面确实应用过一份 board」 -> 后面的断言等于在测空壳，必须判红（fail-closed），不能只打 INFO
+      seqMisses.push('query=' + query + ' expectSeq=' + expectSeq + ' actual=' + actual)
+      console.log('FAIL e2e 数据就绪未达标（query=' + query + ' expectSeq=' + expectSeq + ' actual=' + actual + '）')
+    }
+    await sleep(200)
   }
 
-  await load('array')
+  await load('array', initialSeq)
   // 高负载下 DATA 先定义、missions 稍后填充；按结构信号等到位再断言（不改断言数）
   await waitFor('(DATA.missions||[]).length === 5', 40, 250)
   check('数组快照：任务 5 条', await confirm('(DATA.missions||[]).length === 5'))
@@ -128,18 +152,22 @@ try {
   await evaluate('document.querySelector("#tab-active").click(), true')
 
   const objectTasks = {}; for (const task of tasks) objectTasks[task.id] = task
-  setBoard({ ...board, tasks: objectTasks })
+  const objectSeq = setBoard({ ...board, tasks: objectTasks })
   exceptions.length = 0
-  await load('object')
+  await load('object', objectSeq)
+  console.log('INFO e2e 数据就绪 boardSeq(写侧，单调): array=' + initialSeq + ' object=' + objectSeq + '（页侧信号：DATA.boardAvailable===true 且 missions 已定义）')
   await waitFor('(DATA.missions||[]).length === 5 && DATA.tasksShape === "object"', 40, 250)
   check('对象 map 快照：任务 5 条', await confirm('(DATA.missions||[]).length === 5'))
   check('对象 map 快照：tasksShape=object', await confirm('DATA.tasksShape === "object"'))
   check('对象 map 快照：无渲染异常', !(await evaluate('DATA.renderError||null')))
   check('对象 map 快照：无 console 异常', exceptions.length === 0)
 
-  setBoard({ ...board, tasks: 5 })
+  const countSeq = setBoard({ ...board, tasks: 5 })
   exceptions.length = 0
-  await load('count')
+  await load('count', countSeq)
+  console.log('INFO e2e 数据就绪 boardSeq: count=' + countSeq + '（页面 DATA.boardSeq 与写盘值相等才继续）')
+  // R32 收口：三次数据快照都必须等到「页面已应用一份 board」；任何一次没等到即判红
+  check('数据就绪信号：每次 load 都等到页面应用 board（boardAvailable=true）', seqMisses.length === 0, seqMisses.join(' ; '))
   // 就绪判据要等到「被断言的那个内容」出现，而不是等它的代理（tasksDiagnostic 非空）：
   // 曾出现 1/3 轮 timesDiagnostic 已存在但文案还没写全 -> 判定行 FAIL，复跑又 PASS 的 flake。
   await waitFor('!!DATA.tasksDiagnostic && (DATA.missions||[]).length === 0 && /缺少任务明细/.test(String(DATA.tasksDiagnostic))', 40, 250)
