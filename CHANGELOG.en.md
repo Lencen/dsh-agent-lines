@@ -2,6 +2,20 @@
 
 English | [中文](CHANGELOG.md)
 
+## 0.14.3 (2026-11-27, candidate)
+
+> **Candidate**: npm pending · GitHub Release v0.14.3 pending · tag pending · **fallback v0.14.2**. No database or data-format changes.
+
+### No more false 「no data」 while a page is still loading
+
+- A page could briefly show the empty state while data was still loading, which looked like data loss. The wait logic now goes by "data is ready" instead of guessing a fixed duration.
+- The board regression test now waits on facts rather than a fixed delay, and retry counts are reported separately instead of hidden.
+
+### Known issue: 「wake」 may look successful when a line is not running
+
+- When a line is not actually running, the wake command may report success while messages keep queuing silently. Workaround: hibernate the line first, then wake it (`line_hibernate` → `line_wake`).
+- This version cannot tell 「a long-running thought」 from 「stuck」; use the pending count and last activity time in the line list to judge manually.
+
 ## 0.14.2 (2026-11-24, released)
 
 > **Released 2026-11-24**: npm dsh-agent-lines@0.14.2 (latest) · GitHub Release v0.14.2 · tag b9e3a5c · **fallback v0.14.1**.

@@ -6,7 +6,7 @@ English | [中文](README.md)
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> Current release: v0.14.2 (2026-11-24; fallback v0.14.1) — 0.14.2 = no sample data in the default views + argument fail-closed gates across the 9 scripts on the npm test chain, see CHANGELOG; fallback v0.14.1 (its content: three prototype deltas from 8134b73db).
+> Current release: v0.14.3 (2026-11-27; fallback v0.14.2) — 0.14.3 = no more false "no data" while a page is loading + a documented workaround for the "wake looks successful but the line is not running" issue, see CHANGELOG; fallback v0.14.2 (no sample data in the default views + argument fail-closed gates).
 
 > Community plugin for DeepSeek Harness. Not an official DeepSeek product.
 
@@ -195,7 +195,13 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ## What each version adds (business scenarios)
 
-### 0.14.2: no sample data in the default views + gate argument fail-closed (unreleased)
+### 0.14.3: no false empty state while loading + documented workaround (candidate)
+
+- Pages no longer briefly show the empty state while data is still loading (waits for "data is ready" instead of guessing a fixed delay); the board regression test waits on facts and reports retries separately instead of hiding them.
+- KNOWN_ISSUES gains K10: when a line is not running, the wake command may look successful; the workaround is to hibernate the line first, then wake it.
+- No database changes in this version; existing lines and message history are untouched.
+
+### 0.14.2: no sample data in the default views + gate argument fail-closed (released 2026-11-24)
 
 - Overview L1.5 / work-item detail / member page trust real data only: explicit 未采集 when there is no source; samples appear only with `?demo=1` (banner + per-row 「示例」 badge); the legacy board is registered as D9
 - All 9 gate scripts on the npm test chain are argument fail-closed: unknown argument / nonexistent `--file` → exit 3 with no verdict line; `--help` prints usage only; C17 derives the script list from `package.json`
@@ -690,7 +696,7 @@ This is transport-level protection. It does not guarantee that two agents will n
 
 ## Status
 
-Current release `0.14.2` (2026-11-24; fallback `0.14.1`) (maintenance phase). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
+Current release `0.14.3` (2026-11-27; fallback `0.14.2`) (maintenance phase). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
 
 ## Credits
 
