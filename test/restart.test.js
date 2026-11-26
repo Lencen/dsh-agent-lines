@@ -153,6 +153,21 @@ test('line_restart：manager 线与退役线都拒，错误码不同', async () 
   } finally { await harness.close() }
 })
 
+
+test('rebind 也把 already 与 action 分离（同一 Session 二次回 none）', async () => {
+  const { harness } = await boot()
+  try {
+    const first = await call(harness, 'line_rebind', { line: 'awake', sessionId: NEW_SESSION, reason: 'rebind 实测' })
+    assert.equal(first.action, 'rebound', '真正换了 Session 必须说明发生了什么（action=rebound）')
+    assert.equal(first.already, false)
+    assert.equal(first.status, 'online')
+    assert.equal(first.newSessionId, NEW_SESSION)
+    const second = await call(harness, 'line_rebind', { line: 'awake', sessionId: NEW_SESSION, reason: 'rebind 重复' })
+    assert.equal(second.action, 'none', 'already:true 时 action 必须是 none')
+    assert.equal(second.already, true)
+  } finally { await harness.close() }
+})
+
 // ---------------------------------------------------------------------------
 // 反向：删掉「真醒短路」-> 每次 restart 都重建新会话 -> 用例『真醒不重建』必红。
 // 手法：整树复制 lib/scripts/本测试 -> 断言变异锚点唯一 -> replace -> 副本里 spawn node --test。
