@@ -557,6 +557,25 @@ const PAIRS = [
   }
 }
 
+
+// ---------- C19 时间字段口径（P3-D / W12-doc）：last_seen = step 边界 vs lastActivityAt = 消息层 ----------
+{
+  const zhDoc = readFileSync(resolve(ROOT, 'docs/PROTOCOL.md'), 'utf8')
+  const enDoc = readFileSync(resolve(ROOT, 'docs/PROTOCOL.en.md'), 'utf8')
+  const agentsDoc = readFileSync(resolve(ROOT, 'AGENTS.md'), 'utf8')
+  const need = [
+    ['docs/PROTOCOL.md 节标题', zhDoc.includes('## 时间字段口径（0.14.4+，P3-D）')],
+    ['docs/PROTOCOL.md last_seen=step 边界', zhDoc.includes('`lines.last_seen`（库字段）= **step 边界**')],
+    ['docs/PROTOCOL.md lastActivityAt 不代表进程活着', zhDoc.includes('不代表进程此刻活着')],
+    ['docs/PROTOCOL.md 无 turn 时长字段句', zhDoc.includes('不提供**「当前 turn 已持续多久」字段')],
+    ['docs/PROTOCOL.en.md 节标题', enDoc.includes('## Time field semantics (0.14.4+, P3-D)')],
+    ['docs/PROTOCOL.en.md 不代表进程活着', enDoc.includes('mean the process is alive right now')],
+    ['AGENTS.md 交叉引用节名', agentsDoc.includes('时间字段口径（0.14.4+，P3-D）')],
+  ]
+  const missing = need.filter((pair) => pair[1] !== true).map((pair) => pair[0])
+  if (missing.length === 0) ok('C19 时间字段口径（last_seen = step 边界 vs lastActivityAt = 消息层）')
+  else fail('C19 时间字段口径', 'missing: ' + missing.join(', '))
+}
 // ---------- 输出 ----------
 const json = process.argv.includes('--json')
 if (json) {

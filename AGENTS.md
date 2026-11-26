@@ -100,6 +100,7 @@ Manager-only unless noted. "Delivered" = peer messages addressed to the calling 
 | `current` | `{sessionId, bound, line, role, title, lifecycle}` for the calling Session |
 | `manager` | `{label, sessionId, live, persisted, lease}`; `live` = Session materialized in this process, `persisted` = Session file exists on disk |
 | `lines[]` | `label, role, title, lifecycle(active|hibernating|retired), generation, oldSessionId, pending, lastActivityAt, sessionId, createdBy, lease, live, materialized, activity` |
+| `last_seen` / `lastActivityAt` | `last_seen` = step 边界（acquire/heartbeat/release 写，只证明进程活着）；`lastActivityAt` = 消息层最后活动；两者不可互推。完整口径见 `docs/PROTOCOL.md` 的「时间字段口径（0.14.4+，P3-D）」节 |
 | `allowClaim` / `bootstrapOnCreate` | effective config |
 | `repair` | human-readable next step (e.g. bind the manager, or recreate a missing Session) |
 

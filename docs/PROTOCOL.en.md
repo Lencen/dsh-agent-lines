@@ -112,6 +112,16 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
 
 `line_move_workspace({ line, workspace })` attaches an existing line Session to an existing workspace. DSH's `attachSession` validates that the Session's stored cwd resolves exactly to the workspace path; a different directory fails with `WORKSPACE_ATTACH_FAILED`. It does not move a Session between different directories. If Session creation succeeds but registration fails, the error carries `detail.sessionId` and the Session is not deleted automatically.
 
+## Time field semantics (0.14.4+, P3-D)
+
+Three time-ish fields are often mistaken for one; they are not:
+
+- `lines.last_seen` (DB column) = **step boundary**: written only on acquire / heartbeat / release. It means "the line's process last proved it was alive"; it does **not** mean a message was received.
+- `lastActivityAt` (returned by `line_status`) = **message-layer last activity**: the time of the most recent message receive/delivery; it does **not** mean the process is alive right now (the Session may no longer be in this process).
+- `health` / `stalledForMs` (returned by `line_status`) = **current stall verdict** (threshold `stalledThresholdMs`; precedence in the frozen HEALTH doc); `stalledForMs` is "how long it has been stalled", not a timestamp.
+
+0.14.4 does **not** provide a "current turn duration" field (P2-B is 0.14.5): so "thinking" and "stuck" cannot be told apart; use `health` + `stalledForMs` + `leaseLive` together and never back-derive from `last_seen`.
+
 ## Line lifecycle (since 0.3.6; hibernation added in 0.10.0)
 
     line_retire({ line, reason? })

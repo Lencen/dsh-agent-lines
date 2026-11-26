@@ -104,6 +104,16 @@ line_create 通过 workspaceRegistry.resolveByPath(managerCwd) 解析管理线�
 
 line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作区。DSH 的 attachSession 要求 Session 存储的 cwd 与工作区 path 完全一致；不同目录会 WORKSPACE_ATTACH_FAILED，不会迁移 Session。如果 Session 创建成功但注册失败，错误里带 detail.sessionId，Session 不会自动删除。
 
+## 时间字段口径（0.14.4+，P3-D）
+
+三个「时间」字段经常被误当成一件事，这里钉死：
+
+- `lines.last_seen`（库字段）= **step 边界**：只在 acquire / heartbeat / release 时写，表示「这条线的进程最后一次证明自己活着」；它**不代表收到过消息**，也不带消息内容。
+- `line_status` 返回的 `lastActivityAt` = **消息层最后活动**：最近一条消息的接收/投递时间；它**不代表进程此刻活着**（Session 可能已经不在本进程）。
+- `line_status` 返回的 `health` / `stalledForMs` = **当前停摆判定**（阈值 `stalledThresholdMs`，判定顺序见 HEALTH 冻结件）；`stalledForMs` 是「已停摆多久」，不是时间戳。
+
+0.14.4 **不提供**「当前 turn 已持续多久」字段（P2-B 属 0.14.5）：因此无法区分「正在思考」与「已卡死」，只能靠 `health` + `stalledForMs` + `leaseLive` 组合判断，不得用 `last_seen` 反推。
+
 ## 线生命周期（0.3.6 起，0.10.0 增休眠）
 
     line_retire({ line, reason? })
