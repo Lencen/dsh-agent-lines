@@ -189,6 +189,26 @@ test('P3-A：hibernate 的 already 只表示重复调用，当前状态另给 ac
   } finally { await harness.close() }
 })
 
+
+test('P3-A retire：already 与 action 分离（首次 retired / 重复 none）', async () => {
+  const harness = await boot()
+  try {
+    const store0 = new LineStore(harness.dbPath)
+    store0.acquire({ agentId: AGENT, line: 'leaver', sessionId: 'sess-leaver', instanceId: SELF, ttlMs: 60_000 })
+    store0.setLifecycle({ agentId: AGENT, line: 'leaver', lifecycle: 'active' })
+    store0.close()
+    const first = await call(harness, 'line_retire', { line: 'leaver', reason: 'w7-retire' })
+    assert.equal(first.already, false, '第一次退役不是「重复调用」')
+    assert.equal(first.action, 'retired')
+    assert.equal(first.status, 'offline')
+    assert.equal(first.lifecycle, 'retired')
+    const second = await call(harness, 'line_retire', { line: 'leaver', reason: 'w7-retire-again' })
+    assert.equal(second.already, true, '重复退役才是 already:true')
+    assert.equal(second.action, 'none', 'already:true 时 action 必须是 none（没有变化）')
+    assert.equal(second.lifecycle, 'retired')
+  } finally { await harness.close() }
+})
+
 // ---------------------------------------------------------------------------
 // 反向元判据：把 needsRestart 分支改回旧行为（already:true），首例必须红。
 // 手法：整树复制 lib + scripts + 本测试到临时目录 -> 断言变异锚点唯一 -> replace ->
