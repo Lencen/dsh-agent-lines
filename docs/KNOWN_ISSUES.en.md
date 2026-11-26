@@ -132,3 +132,12 @@ For failed messages (until G1 is fixed): `dsh-agent-lines --json tail --line <li
 | Type | Content | Date |
 |---|---|---|
 | Erratum | commit ba945cd title says "24 blocks"; actual is 31 (8+7+8+8, blocks.json md5 545a9b8a); title typo kept in history, recorded here | 2026-11-25 |
+
+## 11. Known trade-offs (KNOWN-TRADEOFF)
+
+> Items that are **knowingly incomplete** in this round, recorded so later readers do not mistake "not done" for "forgotten".
+
+| Item | Content | Reason | Recorded | Review trigger |
+|---|---|---|---|---|
+| In-page seq equality not implemented | the e2e "load identity" covers only the **write side** `boardSeq` (monotonic, printed in INFO) plus the **page side** `DATA.boardAvailable` / `DATA.missions` readiness signal; there is **no** assertion that the in-page `DATA.boardSeq` equals the seq just written | the page side requires editing `web/board-legacy.html`, which is sha256-frozen (V10 "legacy frozen sha consistency"); Lead ruled B on 2026-11-26 07:06 — do not unfreeze the frozen shell (unfreezing turns V10 into a rubber stamp) | 2026-11-26 | (1) the V10 freeze is lifted (legacy shell unfrozen or retired) (2) the flake recurs and is judged related to load identity — either one reopens the discussion |
+| Board page cannot self-heal after a data failure | `web/vendor/board2-core.js:720-726`: `load()` sets `state.loading=true` and never resets it, so one failed `/api/live` leaves the page degraded and the 30s auto-poll is a no-op; the e2e can only reload as a fallback (`INFO e2e board2 runtime not rendered, reload once and wait`) | resetting `state.loading` is a **product behaviour change**, out of scope for 0.14.3 (the empty-state contract batch); raised to the Lead for a decision | 2026-11-26 | the Lead approves a product-side fix, or it is taken into 0.14.4 |

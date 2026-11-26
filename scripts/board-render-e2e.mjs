@@ -93,6 +93,18 @@ try {
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
   const send = (method, params = {}) => new Promise((resolve) => { const id = ++nextId; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })) })
   await send('Page.enable'); await send('Runtime.enable')
+  // Lead 09:25 取证封装（只观测，不参与判定）：记录 /api/team-board 的 {status, len, body}。
+  // 常态不做 JSON.parse（Lead 四：注入的额外解析本身可能改时序 -> 自扰），
+  // 解析推迟到「本轮判红时」由 diag 表达式做一次。四分类（Lead 二）：
+  //   status=404 -> 快照文件不存在；status=200 且 available=false -> 半截/坏 snapshot 实锤；
+  //   status=200 且 available=undefined(正常) -> 正常快照；netErr -> HTTP 没回来；
+  //   200+正常快照但页面 boardAvailable 仍 false -> 页面侧赋值问题。
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: '(function(){window.__tbHook=1;window.__tbLog=[];var of=window.fetch;window.fetch=function(u){var url=String(u);var p=of.apply(this,arguments);' +
+      'if(url.indexOf("team-board")>=0){var rec={url:url,t:Date.now()};window.__tbLog.push(rec);if(window.__tbLog.length>4)window.__tbLog.shift();' +
+      'p.then(function(r){rec.status=r.status;return r.clone().text().then(function(t){rec.len=t.length;rec.text=t}).catch(function(e){rec.readErr=String(e&&e.message||e)})}).catch(function(e){rec.netErr=String(e&&e.message||e)})}' +
+      'return p}})()'
+  })
   const evaluate = async (expression) => {
     const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
     return result.result?.result?.value
@@ -114,7 +126,18 @@ try {
     await sleep(settleMs)
     return (await evaluate(expression).catch(() => false)) === true
   }
+  // R33/R34.2 waitRegion(sel, pred)：先等「被断言的那个事实」出现在该区块里，再断言。
+  // 这四族（决策/交接/异常/成本）原先是「一次性 evaluate 取样」——页面渲染未到就取样 -> 裸 check 偶发红
+  //（QA 07:33 抓到「board2 runtime：成本摘要非空或显式未采集」）。等事实，不等代理，也不加重试。
+  const waitRegion = async (sel, pred, tries = 40, ms = 250) => {
+    const expr = '(function(){var el=document.querySelector(' + JSON.stringify(sel) + ');if(!el)return false;try{return !!(' + pred + ')(el)}catch(e){return false}})()'
+    const ok = await waitFor(expr, tries, ms)
+    const text = String(await evaluate('(function(){var el=document.querySelector(' + JSON.stringify(sel) + ');return el?(el.textContent||""):""})()').catch(() => ''))
+    return { ok, text }
+  }
   const seqMisses = []
+  // 重试计数（R34.2：retry 必须与 fail 一起单列上报，不能被 PASS 掩盖）
+  const retries = { legacy: 0, board2: 0 }
   // R32：页内 seq 信号受「V10 冻结壳」限制（web/board-legacy.html 有 sha256 冻结，改它会让 V10 红），
   // 改为两级信号：① 写侧 boardSeq 单调递增并打印（留痕）② 页侧等 DATA.boardAvailable === true 且 missions 已定义
   //（boardAvailable=true 表示页面确实应用过一份 board，旧弱信号只等 DATA 存在，可能是空壳）。切到它之后未再复现。
@@ -126,14 +149,18 @@ try {
     let ok = await waitFor(readyExpr, 40, 250)
     if (!ok) {
       // 页面自身没有即时重试（只有 60s 轮询），一次请求落空会一直空到下一轮。
-      // 这里只重载一次再等（INFO 留痕），仍不达标才判红 —— fail-closed 不变。
-      console.log('INFO e2e 数据未就绪，重载一次再等（query=' + query + ' expectSeq=' + expectSeq + '）')
-      await send('Page.navigate', { url: url + '?v=' + query + '&__retry=1' })
+      // 这里重试一次再等（INFO 留痕 + 附页面侧 team-board 证据），仍不达标才判红 —— fail-closed 不变。
+      const tbEvidence = String(await evaluate('JSON.stringify((function(){var log=window.__tbLog||[];var r=log[log.length-1];if(!r)return {none:true};var o={status:(r.status===undefined?null:r.status),len:(r.len===undefined?null:r.len),netErr:r.netErr||null};if(r.text!==undefined){try{var j=JSON.parse(r.text);o.parseOk=true;o.available=(j&&j.available===undefined)?"undefined(正常)":String(j.available);o.tasksLen=(j&&j.tasks&&j.tasks.length!==undefined)?j.tasks.length:null}catch(e){o.parseOk=false;o.parseErr=String(e&&e.message||e)}}return o})())').catch(() => '?'))
+      retries.legacy += 1
+      console.log('INFO e2e 数据未就绪，重试一次再等（query=' + query + ' expectSeq=' + expectSeq + '）｜ 页面侧 team-board 证据=' + tbEvidence)
+      // 优先用页面自己的 load() 重取（只调函数，不改冻结壳、不重载页面）；页面没有 load 才退回整页重载。
+      const retriggered = await evaluate('(function(){try{if(typeof load==="function"){load(false);return true}}catch(e){}return false})()').catch(() => false)
+      if (!retriggered) await send('Page.navigate', { url: url + '?v=' + query + '&__retry=1' })
       ok = await waitFor(readyExpr, 40, 250)
     }
     if (!ok) {
       // QA 2026-11-26T06:18 ④：失败信息自带「我当时在哪、DATA 有哪些键」，让 flake 自己交证据
-      const diag = String(await evaluate('JSON.stringify({href: location.href, search: location.search, board: !!(window.DATA && DATA.boardAvailable), missions: !!(window.DATA && DATA.missions), keys: (typeof DATA !== "undefined" && DATA) ? Object.keys(DATA).slice(0, 24) : null})').catch(() => '?'))
+      const diag = String(await evaluate('JSON.stringify({href: location.href, search: location.search, board: !!(window.DATA && DATA.boardAvailable), missions: !!(window.DATA && DATA.missions), tasksShape: (window.DATA && DATA.tasksShape) || null, hook: window.__tbHook || null, tb: (function(){var log=window.__tbLog||[];return log.slice(-3).map(function(r){var o={status:(r.status===undefined?null:r.status),len:(r.len===undefined?null:r.len),netErr:r.netErr||null};if(r.text!==undefined){try{var j=JSON.parse(r.text);o.parseOk=true;o.available=(j&&j.available===undefined)?"undefined(正常)":String(j.available)}catch(e){o.parseOk=false;o.parseErr=String(e&&e.message||e)}}return o})})(), keys: (typeof DATA !== "undefined" && DATA) ? Object.keys(DATA).slice(0, 24) : null})').catch(() => '?'))
       // 等不到「页面确实应用过一份 board」 -> 后面的断言等于在测空壳，必须判红（fail-closed），不能只打 INFO
       seqMisses.push('query=' + query + ' expectSeq=' + expectSeq + ' diag=' + diag)
       console.log('FAIL e2e 数据就绪未达标（query=' + query + ' expectSeq=' + expectSeq + ' diag=' + diag + '）')
@@ -192,6 +219,16 @@ try {
     await send('Page.navigate', { url: b2.url + '?view=overview' })
     let ready = false
     for (let i = 0; i < 100; i++) { ready = await evaluate('!!(document.querySelector("#bd-ov-kpi") && document.querySelector("#bd-ov-kpi").children.length)').catch(() => false); if (ready) break; await sleep(200) }
+    if (!ready) {
+      // board2 页的 load() 里 state.loading 置 true 后不复位（board2-core.js:720-726），
+      // 所以一次 /api/live 失败后页面不会自愈（30s 自动轮询也是空转），只能重载。
+      // 这里重载一次再等（INFO 留痕 + 证据），计数单列上报，不掩盖。
+      const b2Evidence = String(await evaluate('JSON.stringify((function(){var log=window.__tbLog||[];return log.slice(-2).map(function(r){return {status:(r.status===undefined?null:r.status),len:(r.len===undefined?null:r.len),netErr:r.netErr||null}})})())').catch(() => '?'))
+      retries.board2 += 1
+      console.log('INFO e2e board2 runtime 未渲染，重载一次再等 ｜ 页面侧 team-board 证据=' + b2Evidence)
+      await send('Page.navigate', { url: b2.url + '?view=overview&__retry=1' })
+      for (let i = 0; i < 100; i++) { ready = await evaluate('!!(document.querySelector("#bd-ov-kpi") && document.querySelector("#bd-ov-kpi").children.length)').catch(() => false); if (ready) break; await sleep(200) }
+    }
     // 0.14.2 C1/C2/C8.1：默认态 L1.5 必须为空态且 0 行，容器不随数据删
     await waitFor('!!document.querySelector("#bd-ov-l15 .bd-l15-empty, #bd-ov-l15 .bd-wi-row")')
     const l15Default = JSON.parse(String(await evaluate('(function(){var host=document.getElementById("bd-ov-l15");var body=document.getElementById("bd-ov-l15-body");var badge=document.getElementById("bd-ov-l15-badge");var banner=document.getElementById("bd-demo-banner");return JSON.stringify({text:body?body.innerText:"",rows:document.querySelectorAll("#bd-ov-l15 .bd-wi-row").length,count:(document.querySelector("#bd-ov-l15 .bd-l15-count")||{}).textContent||"",h3:(document.querySelector("#bd-ov-l15 h3")||{}).textContent||"",head:!!document.querySelector("#bd-ov-l15 .bd-l15-head"),chips:document.querySelectorAll("#bd-ov-l15 .bd-chip").length,note:!!document.querySelector("#bd-ov-l15 .bd-l15-note"),demoNodes:document.querySelectorAll("[data-wi^=wi-demo]").length,demoTitles:/0\\.12\\.0 发布准备|官网文案改版|视频 v2 收尾/.test(document.body.innerText),badgeHidden:badge?badge.hidden:null,bannerHidden:banner?banner.hidden:null})})()')))
@@ -200,14 +237,25 @@ try {
     check('board2 默认：无 wi-demo 节点/标题', l15Default.demoNodes === 0 && l15Default.demoTitles === false, 'nodes=' + l15Default.demoNodes + ' titles=' + l15Default.demoTitles)
     check('board2 默认：示例横幅与示例 badge 隐藏', l15Default.bannerHidden === true && l15Default.badgeHidden === true)
     check('board2 容器回归：L1.5 头/4 chips/count/note/h3', l15Default.head && l15Default.chips === 4 && l15Default.note && String(l15Default.h3).trim() === 'L1.5 大任务')
-    check('board2 runtime：KPI 4 卡', await evaluate('document.querySelectorAll("#bd-ov-kpi .bd-kpi").length') === 4)
-    check('board2 runtime：线卡非空', (await evaluate('document.querySelectorAll("#bd-ov-lines .bd-ov-line-card").length')) >= 1)
-    check('board2 runtime：线卡 owner+在线 badge', /owner/.test(String(await evaluate('(document.querySelector("#bd-ov-lines .bd-ov-line-owner")||{}).textContent||""'))) && /在线|离线/.test(String(await evaluate('(document.querySelector("#bd-ov-lines .bd-ov-badges .bd-badge")||{}).textContent||""'))))
-    check('board2 runtime：决策卡非空或显式未采集', /未采集|暂无待决策|查看/.test(String(await evaluate('(document.querySelector("#bd-ov-decisions")||{}).textContent'))))
-    check('board2 runtime：交接卡非空或显式未采集', /未采集|暂无交接|交接/.test(String(await evaluate('(document.querySelector("#bd-ov-deliveries")||{}).textContent'))))
-    check('board2 runtime：异常卡非空或显式未采集', /未采集|暂无异常|failed|blocked|expired/.test(String(await evaluate('(document.querySelector("#bd-ov-alerts")||{}).textContent'))))
-    check('board2 runtime：成本摘要非空或显式未采集', /未采集|今日|快照/.test(String(await evaluate('(document.querySelector("#bd-ov-cost-body")||{}).textContent'))))
-    check('board2 runtime：source line 非空', String(await evaluate('(document.querySelector("#bd-ov-source")||{}).textContent||""')).length > 10)
+    // KPI/线卡同样是异步渲染（board2-core.js:169 kpiEl.innerHTML=… 整块替换），一次性 evaluate 可能撞上「容器还在、卡片还没写」的窗口 -> 同样改用 waitRegion。
+    const kpiRegion = await waitRegion('#bd-ov-kpi', 'function(el){return el.querySelectorAll(".bd-kpi").length===4}')
+    check('board2 runtime：KPI 4 卡', kpiRegion.ok, 'cards=' + (await evaluate('document.querySelectorAll("#bd-ov-kpi .bd-kpi").length')))
+    const linesRegion = await waitRegion('#bd-ov-lines', 'function(el){return el.querySelectorAll(".bd-ov-line-card").length>=1}')
+    check('board2 runtime：线卡非空', linesRegion.ok, 'cards=' + (await evaluate('document.querySelectorAll("#bd-ov-lines .bd-ov-line-card").length')))
+    const ownerRegion = await waitRegion('#bd-ov-lines', 'function(el){return /owner/.test(el.textContent||"") && /在线|离线/.test(el.textContent||"")}')
+    check('board2 runtime：线卡 owner+在线 badge', ownerRegion.ok, 'text=' + ownerRegion.text.slice(0, 100))
+    // 这四条改用 waitRegion：先等区块里出现被断言的事实（等事实，不等代理），再断言。
+    // 失败时 detail 带该区块文本，便于定位是「区块没渲染」还是「内容不对」。
+    const decisionsRegion = await waitRegion('#bd-ov-decisions', 'function(el){return /未采集|暂无待决策|查看/.test(el.textContent||"")}')
+    check('board2 runtime：决策卡非空或显式未采集', decisionsRegion.ok, 'text=' + decisionsRegion.text.slice(0, 100))
+    const deliveriesRegion = await waitRegion('#bd-ov-deliveries', 'function(el){return /未采集|暂无交接|交接/.test(el.textContent||"")}')
+    check('board2 runtime：交接卡非空或显式未采集', deliveriesRegion.ok, 'text=' + deliveriesRegion.text.slice(0, 100))
+    const alertsRegion = await waitRegion('#bd-ov-alerts', 'function(el){return /未采集|暂无异常|failed|blocked|expired/.test(el.textContent||"")}')
+    check('board2 runtime：异常卡非空或显式未采集', alertsRegion.ok, 'text=' + alertsRegion.text.slice(0, 100))
+    const costRegion = await waitRegion('#bd-ov-cost-body', 'function(el){return /未采集|今日|快照/.test(el.textContent||"")}')
+    check('board2 runtime：成本摘要非空或显式未采集', costRegion.ok, 'text=' + costRegion.text.slice(0, 100))
+    const sourceRegion = await waitRegion('#bd-ov-source', 'function(el){return (el.textContent||"").length>10}')
+    check('board2 runtime：source line 非空', sourceRegion.ok, 'text=' + sourceRegion.text.slice(0, 80))
     check('board2 runtime：无显示加载中', !/加载中/.test(String(await evaluate('document.body.innerText'))))
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     await sleep(600)
@@ -375,5 +423,7 @@ try {
   if (!cleaned) console.warn('BOARD_E2E: temp dir left for inspection: ' + dir)
 }
 console.log('')
+// R34.2：重试数必须与成败一起上报（PASS 不能把残余窗口藏起来）
+console.log('INFO e2e 重试计数：legacy=' + (typeof retries !== 'undefined' ? retries.legacy : 0) + ' board2=' + (typeof retries !== 'undefined' ? retries.board2 : 0) + '（结构性残余，单列上报）')
 console.log(failures.length === 0 ? 'BOARD_E2E: PASS (' + checks + ' checks)' : 'BOARD_E2E: FAIL (' + failures.length + '/' + checks + ')')
 process.exit(failures.length === 0 ? 0 : 1)
