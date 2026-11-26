@@ -195,6 +195,14 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ## What each version adds (business scenarios)
 
+### 0.14.4: wake no longer pretends to succeed, sends report delivery state (unreleased, development branch)
+
+- `line_wake` separates three outcomes: really woken / needs restart (with a reason code) / already awake. `already` only means a repeated call; read `action` for the current state.
+- New 28th tool `line_restart`: rebuilds a new Session when the Session is gone or the lease is not held by this instance; if the line is already running it returns `action:'none'` without creating a Session.
+- `line_send` always returns `delivery` (`pending`/`deferred`/`refused`) plus `targetLeaseLive`/`targetLive`; an **unknown target changed from throwing `LINE_NOT_FOUND` to `refused` + `reason:'not-found'`** (contract change: check `delivery`, not only try/catch).
+- `last_seen` (step boundary) and `lastActivityAt` (message layer) are documented as not derivable from each other; this version does not expose "current turn duration" - use `health`/`stalledForMs`.
+- No database structure change in this version; schema v15 / protocolVersion 0.4 unchanged.
+
 ### 0.14.3: no false empty state while loading + documented workaround (candidate)
 
 - Pages no longer briefly show the empty state while data is still loading (waits for "data is ready" instead of guessing a fixed delay); the board regression test waits on facts and reports retries separately instead of hiding them.

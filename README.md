@@ -196,6 +196,14 @@ L1 管理线会话（用户只说目标）
 
 ## 版本能力与业务场景
 
+### 0.14.4：叫醒不再假成功、发送带投递三态（未发布，开发分支）
+
+- `line_wake` 三种结果分开：真唤醒 / 需要重启（给出原因码）/ 本来就醒着；`already` 只表示重复调用，当前状态看 `action`。
+- 新增第 28 个工具 `line_restart`：Session 丢了或租约不在本实例时重建新 Session；已经在跑时返回 `action:'none'` 且不建会话。
+- `line_send` 恒返回 `delivery`（`pending`/`deferred`/`refused`）与 `targetLeaseLive`/`targetLive`；**目标不存在由抛 `LINE_NOT_FOUND` 改为 `refused`+`reason:'not-found'`**（契约变更，调用方需同时判断 `delivery`）。
+- 明确 `last_seen`（step 边界）与 `lastActivityAt`（消息层）不可互推；本版不提供「当前 turn 已持续多久」，只能看 `health`/`stalledForMs`。
+- 本版无数据库结构变化；schema v15 / protocolVersion 0.4 不变。
+
 ### 0.14.3：页面加载期不再误报空数据 + 自救说明（候选）
 
 - 页面在数据尚未就绪时不再短暂显示空态（改为「数据已就绪」判定，不用固定时长猜测）；看板回归测试改为等事实，重试次数单列上报，不隐藏。

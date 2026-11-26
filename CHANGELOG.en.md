@@ -2,6 +2,26 @@
 
 English | [中文](CHANGELOG.md)
 
+## 0.14.4 (unreleased, development branch)
+
+> **Unreleased**: developed on `p7/0.14.4-harness` · no schema / protocol version change · rollback target v0.14.3.
+
+### Wake no longer "pretends to succeed"; restart gets its own entry point
+
+- `line_wake` now separates three outcomes: `action:'resumed'` (really woken, same Session) / `action:'needsRestart'` + `reasonCode` (Session not in this process, or this instance holds no live lease) / `action:'none'` + `already:true` (already awake). `already` only means "repeated call"; read `action`/`status` for the current state.
+- New 28th tool `line_restart`: rebuilds a **new** Session when the Session is gone or the lease is not held by this instance (`wake` = same Session, `restart` = new Session, `hibernate` = stop delivery, keep Session). If the line is already running it returns `action:'none'` without creating any Session.
+- `line_retire` / `line_rebind` / `line_hibernate` also return `action`/`status`; when `already:true` the `action` is `'none'`.
+
+### `line_send` now reports delivery state (contract change)
+
+- Always returns `delivery` (`pending` / `deferred` / `refused`), `targetLeaseLive` (this instance holds a live lease) and `targetLive` (the target Session is in this process). Existing target without a lease held by this instance -> `deferred`; the message is still enqueued.
+- **Unknown target changed from throwing `LINE_NOT_FOUND` to returning `delivery:'refused'` + `reason:'not-found'` (`id`/`state` are null, no row written)**. Callers that only wrap sends in try/catch must also check `delivery`. `LINE_NOT_FOUND` is still thrown by the store layer in `store.send` (sender line not registered) and by the other lifecycle tools.
+
+### Docs and criteria
+
+- New "time field semantics": `last_seen` = step boundary, `lastActivityAt` = message-layer last activity; never derive one from the other. This version does **not** provide a "current turn duration" field (deferred to 0.14.5).
+- Criteria added for wake's three outcomes, send's three delivery states, inbox/ack/redeliver/manager_ack, restart, and the time-field section - each with a reverse case that must turn red when the old behavior is restored.
+
 ## 0.14.3 (2026-11-27, candidate)
 
 > **Candidate**: npm pending · GitHub Release v0.14.3 pending · tag pending · **fallback v0.14.2**. No database or data-format changes.

@@ -2,6 +2,26 @@
 
 [English](CHANGELOG.en.md) | 中文
 
+## 0.14.4 (未发布，开发分支)
+
+> **未发布**：分支 `p7/0.14.4-harness` 上开发中 · 无 schema / protocol 版本变更 · 回退位 v0.14.3。
+
+### 叫醒不再「假成功」，重启有独立入口
+
+- `line_wake` 的三类返回分开：`action:'resumed'`（真唤醒，复用原 Session）/ `action:'needsRestart'` + `reasonCode`（Session 不在本进程或本实例无有效租约）/ `action:'none'` + `already:true`（本来就醒着）。`already` 只表示「重复调用」，当前状态一律看 `action`/`status`。
+- 新增第 28 个工具 `line_restart`：Session 丢失或租约不在本实例时重建**新** Session（`wake`=同 Session，`restart`=新 Session，`hibernate`=停投递保 Session）；已经在跑时返回 `action:'none'` 且不创建会话。
+- `line_retire` / `line_rebind` / `line_hibernate` 的返回同样补齐 `action`/`status`，`already:true` 时 `action='none'`。
+
+### `line_send` 带上投递三态（契约变更）
+
+- 恒返回 `delivery`（`pending` / `deferred` / `refused`）、`targetLeaseLive`（本实例持有效租约）、`targetLive`（目标 Session 在本进程）。目标存在但本实例无租约 -> `deferred`，消息照旧入队。
+- **目标不存在由「抛 `LINE_NOT_FOUND`」改为返回 `delivery:'refused'` + `reason:'not-found'`（`id`/`state` 为 null，不落行）**。已按「会抛错」写 try/catch 的调用方需要同时判断 `delivery`。`LINE_NOT_FOUND` 仍由库层 `store.send`（发送方线未注册）与其它 lifecycle 工具抛出。
+
+### 文档与判据
+
+- 新增「时间字段口径」：`last_seen` = step 边界，`lastActivityAt` = 消息层最后活动，两者不可互推；本版**不提供**「当前 turn 已持续多久」字段（顺延 0.14.5）。
+- 判据补齐：wake 三分支、send 三态、收件与确认四件套、restart、时间字段口径各配「改回旧行为必须转红」的反向。
+
 ## 0.14.3 (2026-11-27，候选)
 
 > **候选版**：npm 待发布 · GitHub Release v0.14.3 待建 · tag 待打 · **回退位 v0.14.2**。数据库结构与数据格式无变化。
