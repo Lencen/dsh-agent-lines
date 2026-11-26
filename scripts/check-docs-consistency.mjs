@@ -275,7 +275,10 @@ const PAIRS = [
     for (const t of actualTools) if (!mentioned.has(t)) bad.push('AGENTS.md omits tool ' + t)
     // 3) schema 版本与代码一致
     const sv = agents.match(/Schema version \| \*\*(\d+)\*\*/)
-    const codeSv = (read('lib/store.js').match(/PRAGMA user_version = (\d+);/) || [])[1]
+    // 0.14.5 V5：schema 版本改由 store.js 的 SCHEMA_VERSION 单一来源派生（迁移按它比较 user_version），
+    // 兼容旧写法 PRAGMA user_version = N;（旧版本 store.js）。
+    const storeSrc = read('lib/store.js')
+    const codeSv = (storeSrc.match(/const SCHEMA_VERSION = (\d+)/) || storeSrc.match(/PRAGMA user_version = (\d+);/) || [])[1]
     if (sv === null) bad.push('AGENTS.md missing schema version')
     else if (sv[1] !== codeSv) bad.push('AGENTS.md schema ' + sv[1] + ' != store.js ' + codeSv)
     // 4) 引擎版本与 package.json 一致
