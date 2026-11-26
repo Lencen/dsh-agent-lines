@@ -109,6 +109,7 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
     line_retire({ line, reason? })
     line_hibernate({ line, reason? })
     line_wake({ line, reason? })
+    line_restart({ line, reason? })          # 0.14.4+：Session 丢失/租约不在本实例时重建新 Session（wake=同 Session，restart=新 Session，旧 Session 保留）
     line_rebind({ line, sessionId, migrate?: "queued" | "none", reason? })
     line_create({ label, replace: true, force?, migrate?, title?, reason? })
     line_observe({ line?, since?, limit? })
@@ -164,6 +165,7 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
 | LINE_PROTOCOL_MISMATCH | 信封 `protocolVersion` major 与本实现不同；消息不投递，落 failed |
 | LINE_HIBERNATING | 目标线处于休眠（0.10.0+）；先 `line_wake` 再发送 |
 | LINE_MANAGER_HIBERNATE_UNSUPPORTED | manager 线不可休眠 |
+| LINE_MANAGER_RESTART_UNSUPPORTED | manager 线不可重启（换根用 `line_handover_manager` 且 `create:true`；每实例只有一个根） |
 | LINE_INVALID_LIFECYCLE | 非法 lifecycle 值（只允许 active/hibernating/retired/rebinding） |
 | LINE_CAPABILITY_MISSING | 运行 profile 缺少所需的 DSH 能力（见 line_status.capabilities） |
 | LINE_CLAIM_DISABLED | allowClaim 为 false |

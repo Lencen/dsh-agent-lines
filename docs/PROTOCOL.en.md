@@ -117,6 +117,7 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
     line_retire({ line, reason? })
     line_hibernate({ line, reason? })
     line_wake({ line, reason? })
+    line_restart({ line, reason? })          # 0.14.4+: rebuild a NEW Session when the Session is gone or the lease is not held (wake = same Session, restart = new Session, old one kept)
     line_rebind({ line, sessionId, migrate?: "queued" | "none", reason? })
     line_create({ label, replace: true, force?, migrate?, title?, reason? })
     line_observe({ line?, since?, limit? })
@@ -172,6 +173,7 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
 | `LINE_PROTOCOL_MISMATCH` | Envelope `protocolVersion` major differs from this implementation; the message is not delivered and is marked failed |
 | `LINE_HIBERNATING` | The target line is hibernating (0.10.0+); call `line_wake` before sending |
 | `LINE_MANAGER_HIBERNATE_UNSUPPORTED` | The manager line cannot be hibernated |
+| `LINE_MANAGER_RESTART_UNSUPPORTED` | The manager line cannot be restarted (switch roots with `line_handover_manager` and `create:true`; one root per instance) |
 | `LINE_INVALID_LIFECYCLE` | Invalid lifecycle value (only active/hibernating/retired/rebinding) |
 | `LINE_CAPABILITY_MISSING` | The running profile lacks a required DSH capability (see line_status.capabilities) |
 | `LINE_CLAIM_DISABLED` | allowClaim is false |
