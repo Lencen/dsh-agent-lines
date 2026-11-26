@@ -1,0 +1,713 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-27",
+  "note": "机制台账 v1：6 条核心机制 + 27 个工具逐条登记（契约/判据/观测/边界/退路/文档）；反向用例多数仍为空 -> 门禁 R4 按设计判红，红榜即 0.14.4/0.14.5 施工单。",
+  "mechanisms": [
+    {
+      "id": "m-delivery-loop",
+      "name": "投递循环 + 租约心跳",
+      "contract": "每 pollMs 写一次 lines.last_seen 心跳，并扫描 claim 到期消息按 at-most-once 投递",
+      "criteria": [
+        "test/delivery.test.js",
+        "test/store.test.js"
+      ],
+      "observability": [
+        "last_seen",
+        "heartbeat"
+      ],
+      "boundaries": [
+        "lease 过期",
+        "loop 未起",
+        "DB busy"
+      ],
+      "fallback": "line_hibernate -> line_wake",
+      "docs": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "m-lease-claim",
+      "name": "租约与 claim 互斥",
+      "contract": "claim 前置条件持有效租约；BEGIN IMMEDIATE 内完成状态迁移，失败不改行",
+      "criteria": [
+        "test/claim-tool.test.js",
+        "test/crash-injection.test.js"
+      ],
+      "observability": [
+        "leases",
+        "instance_id",
+        "expires_at"
+      ],
+      "boundaries": [
+        "并发 claim",
+        "SQLITE_BUSY",
+        "进程崩溃"
+      ],
+      "fallback": "租约过期后由其它实例接管",
+      "docs": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "m-dedupe",
+      "name": "去重与幂等键",
+      "contract": "dedupe_digest + UNIQUE 索引；同 digest 在窗口内只落一行且返回 deduplicated=true",
+      "criteria": [
+        "test/dedupe.test.js",
+        "test/config-dedupe.test.js"
+      ],
+      "observability": [
+        "dedupe_digest"
+      ],
+      "boundaries": [
+        "跨时间桶",
+        "并发同 digest",
+        "窗口外"
+      ],
+      "fallback": "forceDistinct 显式绕过",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "m-migration",
+      "name": "schema 迁移（additive）",
+      "contract": "旧库启动时幂等 ALTER + user_version 递增；失败不留半迁移",
+      "criteria": [
+        "test/schema-live.test.js",
+        "test/store.test.js"
+      ],
+      "observability": [
+        "user_version",
+        "PRAGMA"
+      ],
+      "boundaries": [
+        "半迁移",
+        "旧行 NULL vs 0",
+        "降级安装"
+      ],
+      "fallback": "备份 lines.db 后回退版本",
+      "docs": [
+        "docs/DEPLOY.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "m-board-readonly",
+      "name": "看板只读服务",
+      "contract": "board-server 只提供 GET，不暴露写接口；快照来自 DB 只读查询",
+      "criteria": [
+        "test/board-server.test.js",
+        "scripts/check-board-scripts.mjs"
+      ],
+      "observability": [
+        "boardAvailable",
+        "boardAvailable"
+      ],
+      "boundaries": [
+        "并发读",
+        "快照缺失",
+        "端口占用"
+      ],
+      "fallback": "关闭看板，CLI observe 仍可用",
+      "docs": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "m-empty-state",
+      "name": "空态可机检（E1–E7）",
+      "contract": "所有空态必须带白名单原因（6 词）；非白名单原因判红",
+      "criteria": [
+        "scripts/check-empty-state.mjs",
+        "criteria/empty-state-reasons.json"
+      ],
+      "observability": [
+        "data-reason",
+        "data-unavailable"
+      ],
+      "boundaries": [
+        "legacy 冻结壳不在范围",
+        "注入故障需 --inject=live503"
+      ],
+      "fallback": "关闭空态门禁前必须先登记 KNOWN_ISSUES",
+      "docs": [
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "reverse": [
+        {
+          "case": "白名单原因改成非白名单 -> 实测 FAIL (10/108)",
+          "evidence": "/home/xiaoqi/DSH使用/plugin-team/reviews/2026-11-27-REVERSE-EVIDENCE-0.14.3.md"
+        }
+      ]
+    },
+    {
+      "id": "tool:line_status",
+      "name": "line_status",
+      "contract": "返回本线状态与待处理计数（读操作，无副作用）",
+      "criteria": [
+        "test/capabilities.test.js",
+        "test/hibernate.test.js",
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "lifecycle",
+        "pending"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_claim_manager",
+      "name": "line_claim_manager",
+      "contract": "把 manager 角色绑定到当前会话（必须 bind-manager 精确匹配）",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "role",
+        "session_id"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_list",
+      "name": "line_list",
+      "contract": "列出所有线及其状态与积压（0.14.4 起加 stalled/stalledForMs/health）",
+      "criteria": [],
+      "observability": [
+        "lifecycle",
+        "last_seen"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_send",
+      "name": "line_send",
+      "contract": "向目标线/agent 入队一条消息，幂等键去重，不自动重试",
+      "criteria": [
+        "test/dedupe.test.js",
+        "test/lifecycle-integration.test.js",
+        "test/parent-ref-contract.test.js"
+      ],
+      "observability": [
+        "dedupe_digest",
+        "task_ref"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_inbox",
+      "name": "line_inbox",
+      "contract": "读取本线 inbox（含已读可选）",
+      "criteria": [],
+      "observability": [
+        "delivered_at",
+        "state"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_ack",
+      "name": "line_ack",
+      "contract": "显式确认消息已处理；确认不删除消息",
+      "criteria": [
+        "test/protocol.test.js"
+      ],
+      "observability": [
+        "state",
+        "delivered_at"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_messages",
+      "name": "line_messages",
+      "contract": "按 taskRef 等条件查询消息",
+      "criteria": [
+        "test/s1b-tools.test.js"
+      ],
+      "observability": [
+        "task_ref"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_trace",
+      "name": "line_trace",
+      "contract": "按 messageId 追踪生命周期事件",
+      "criteria": [
+        "test/s1b-tools.test.js"
+      ],
+      "observability": [
+        "line_events"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_redeliver",
+      "name": "line_redeliver",
+      "contract": "对 failed/expired 消息重新投递",
+      "criteria": [
+        "test/s1b-tools.test.js"
+      ],
+      "observability": [
+        "state"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_purge",
+      "name": "line_purge",
+      "contract": "按截止时间清理消息，只删符合条件者并留事件",
+      "criteria": [
+        "test/s1b-tools.test.js"
+      ],
+      "observability": [
+        "line_events"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_create",
+      "name": "line_create",
+      "contract": "新建线（可指定 owner/goal），并写生命周期事件",
+      "criteria": [
+        "test/lifecycle-integration.test.js",
+        "test/parent-ref-contract.test.js"
+      ],
+      "observability": [
+        "lifecycle",
+        "session_id"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_retire",
+      "name": "line_retire",
+      "contract": "退役线，停止投递",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "lifecycle"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_hibernate",
+      "name": "line_hibernate",
+      "contract": "休眠线：释放租约并停投递循环",
+      "criteria": [
+        "test/hibernate.test.js",
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "lifecycle"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_wake",
+      "name": "line_wake",
+      "contract": "唤醒线：恢复租约与投递循环（0.14.4 起三分支）",
+      "criteria": [
+        "test/hibernate.test.js"
+      ],
+      "observability": [
+        "lifecycle",
+        "lease"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_rebind",
+      "name": "line_rebind",
+      "contract": "把线重绑到指定会话",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "session_id"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_init_team",
+      "name": "line_init_team",
+      "contract": "初始化团队工作区（TEAM.md/目标/决策）并留痕",
+      "criteria": [
+        "test/lifecycle-integration.test.js",
+        "test/line-init-team-imports.test.js"
+      ],
+      "observability": [
+        "line_events",
+        "team"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_set_role",
+      "name": "line_set_role",
+      "contract": "设置成员或线的角色",
+      "criteria": [
+        "test/set-role.test.js"
+      ],
+      "observability": [
+        "role",
+        "agent_id"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_rename",
+      "name": "line_rename",
+      "contract": "重命名线或会话标题",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "title",
+        "session_id"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_manager_ack",
+      "name": "line_manager_ack",
+      "contract": "manager 确认某条消息已处理",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "state"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_team_board",
+      "name": "line_team_board",
+      "contract": "只读读取官方团队看板（桥接，不写）",
+      "criteria": [
+        "test/lifecycle-integration.test.js",
+        "test/parent-ref-contract.test.js",
+        "test/snapshot-version.test.js"
+      ],
+      "observability": [
+        "snapshot"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_department_board",
+      "name": "line_department_board",
+      "contract": "只读读取部门看板（桥接，不写）",
+      "criteria": [
+        "test/lifecycle-integration.test.js",
+        "test/parent-ref-contract.test.js",
+        "test/snapshot-version.test.js"
+      ],
+      "observability": [
+        "snapshot"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_communications",
+      "name": "line_communications",
+      "contract": "查询线之间的通信记录",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "agent_id",
+        "task_ref"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_metrics",
+      "name": "line_metrics",
+      "contract": "返回 token/执行次数等估计指标（非账单）",
+      "criteria": [
+        "test/lifecycle-integration.test.js",
+        "test/snapshot-version.test.js",
+        "test/token-trend.test.js"
+      ],
+      "observability": [
+        "tokens"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_observe",
+      "name": "line_observe",
+      "contract": "观察线运行态快照（与 CLI observe 同源）",
+      "criteria": [
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "snapshot"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_handoff",
+      "name": "line_handoff",
+      "contract": "把线交接给新会话并退役旧负责人",
+      "criteria": [
+        "test/lifecycle-integration.test.js",
+        "test/token-trend.test.js"
+      ],
+      "observability": [
+        "session_id",
+        "lifecycle"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_move_workspace",
+      "name": "line_move_workspace",
+      "contract": "迁移团队工作区目录（含校验与回滚点）",
+      "criteria": [],
+      "observability": [
+        "line_events",
+        "team"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    },
+    {
+      "id": "tool:line_handover_manager",
+      "name": "line_handover_manager",
+      "contract": "把 manager 角色交给 live 根会话（可 create）",
+      "criteria": [
+        "test/handover-tool.test.js",
+        "test/lifecycle-integration.test.js"
+      ],
+      "observability": [
+        "role",
+        "session_id"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒"
+      ],
+      "fallback": "用 CLI observe/doctor 复核实际状态；异常路径见 KNOWN_ISSUES",
+      "docs": [
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": []
+    }
+  ]
+}
