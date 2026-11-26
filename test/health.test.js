@@ -11,11 +11,13 @@ import { normalizeConfig } from '../lib/index.js'
 // W5：line_list 派生字段对齐「health 枚举冻结」唯一口径
 // （/home/xiaoqi/DSH使用/plugin-team/core/2026-11-27-HEALTH-ENUM-FREEZE.md，md5 77bc5bc7）。
 // 正向：node --test test/health.test.js
-// 反向（四条旧行为/错误实现都必须转红）：
+// 反向（六条旧行为/错误实现都必须转红）：
 //   DSH_HEALTH_REVERSE=1 node --test test/health.test.js   # R-1 用谓词-1 代替谓词-2（stalled 改回 !live）
 //   DSH_HEALTH_REVERSE=2 node --test test/health.test.js   # R-2 把样本缺失当 stalled（删/改判定第 3 行）
 //   DSH_HEALTH_REVERSE=3 node --test test/health.test.js   # R-3 阈值硬编码 300000（不读 config）
 //   DSH_HEALTH_REVERSE=4 node --test test/health.test.js   # R-4 hibernating 也置 stalled=true
+//   DSH_HEALTH_REVERSE=5 node --test test/health.test.js   # R-5 删掉 A2 retired 判定（retired 落回后面分支）
+//   DSH_HEALTH_REVERSE=6 node --test test/health.test.js   # R-6 idle 改回 live ? 'ok' : 'idle'（按谓词-1）
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const reverseMode = process.env.DSH_HEALTH_REVERSE || ''
@@ -28,7 +30,8 @@ const HEALTH_VALUES = ['ok', 'idle', 'stalled', 'hibernating', 'unavailable']
 // 冻结件 §4：阈值既不在 tools.js 也不在本测试里写死，统一从配置归一化处读。（下面另有一条断言钉住 300000 这个规格值）
 const DEFAULT_THRESHOLD_MS = normalizeConfig({}).stalledThresholdMs
 const STALE_MS = DEFAULT_THRESHOLD_MS + 100_000
-const LIVE_SESSIONS = ['sess-manager', 'sess-liveworker', 'sess-foreign']
+// sess-idle-live 用于 (ix)/A5：live=true 但无租约、pending=0 的线必须仍是 idle（R-6 定点）。
+const LIVE_SESSIONS = ['sess-manager', 'sess-liveworker', 'sess-foreign', 'sess-idle-live']
 
 function tmpBase() {
   return process.env.DSH_PLUGIN_HARNESS_TMP || tmpdir()
@@ -55,6 +58,16 @@ const REVERSE_MUTATIONS = {
     name: 'R-4 hibernating 也置 stalled=true',
     from: "  if (lifecycle === 'hibernating') return { live, leaseLive, stalled: false, health: 'hibernating' }",
     to: "  if (lifecycle === 'hibernating') return { live, leaseLive, stalled: true, health: 'hibernating' }",
+  },
+  5: {
+    name: 'R-5 删掉 A2 retired 判定（retired 落回后面分支）',
+    from: "  if (lifecycle === 'retired') return { live, leaseLive, stalled: false, health: 'unavailable' }",
+    to: "  // R-5 变异：A2 retired 分支被删 —— retired 将落回行 4/5/6/7",
+  },
+  6: {
+    name: 'R-6 idle 判定改回旧行为（health = live ? ok : idle）',
+    from: "  if (!leaseLive && pending === 0) return { live, leaseLive, stalled: false, health: 'idle' }",
+    to: "  if (!leaseLive && pending === 0) return { live, leaseLive, stalled: false, health: live ? 'ok' : 'idle' }",
   },
 }
 
@@ -141,6 +154,33 @@ function seed(dbPath) {
   acquire('ghost', 'sess-ghost', 'seed')
   dropLease('ghost')
 
+  // Lead 补正 (vii)/A2 + R-5 定点：retired 的老线（无租约 + pending>0 + 旧活动样本）也必须 unavailable，
+  // 不得因为“该活没活”落成 stalled。注意 send 拒绝往 retired 线投递（LINE_RETIRED），故先投递后退役。
+  acquire('retired-stale', 'sess-retired-stale', 'seed', { ttlMs: 30_000, at: staleAt })
+  send('retired-stale', 'q-retired-stale', staleAt)
+  dropLease('retired-stale')
+  store.setLifecycle({ agentId: AGENT, line: 'retired-stale', lifecycle: 'retired', now })
+
+  // Lead 补正 (ix)/A5 + R-6 定点：两条都无租约、pending=0；一条 Session 在进程内（live=true），一条不在。
+  // 行 6 只读谓词-2，两条都必须 idle。
+  acquire('idle-live', 'sess-idle-live', 'seed')
+  dropLease('idle-live')
+  acquire('idle-dead', 'sess-idle-dead', 'seed')
+  dropLease('idle-dead')
+
+  // Lead 补正 (viii)/A3 阈值边界：样本年龄 250000 / 299000 / 301000 / 恰好阈值。
+  // 恰好阈值那一行从 DEFAULT_THRESHOLD_MS 取，测试里不写 300000 字面量。
+  for (const [label, ageMs] of [
+    ['boundary-250s', 250_000],
+    ['boundary-299s', 299_000],
+    ['boundary-301s', 301_000],
+    ['boundary-equal', DEFAULT_THRESHOLD_MS],
+  ]) {
+    acquire(label, 'sess-' + label, 'seed')
+    send(label, 'q-' + label, now - ageMs)
+    dropLease(label)
+  }
+
   store.close()
   return { now, staleAt }
 }
@@ -181,13 +221,19 @@ test('冻结件 §2/§3/§4：五值闭集、判定顺序、stalledForMs 公式�
   try {
     const result = await harness.tools.invoke('line_list', {}, { agent: harness.agentFor('sess-manager') })
     const byLabel = new Map(result.lines.map(line => [line.label, line]))
-    const expectedLabels = ['manager', 'alive', 'expired-live', 'released', 'fresh', 'foreign', 'dormant', 'retired', 'ghost']
+    const expectedLabels = [
+      'manager', 'alive', 'expired-live', 'released', 'fresh', 'foreign', 'dormant', 'retired', 'ghost',
+      // Lead 补正 (vii)(viii)(ix) 的夹具线
+      'retired-stale', 'idle-live', 'idle-dead',
+      'boundary-250s', 'boundary-299s', 'boundary-301s', 'boundary-equal',
+    ]
     for (const label of expectedLabels) assert.ok(byLabel.has(label), 'line_list 缺少夹具线 ' + label)
 
     // §2：(a) 闭集五值全部出现，(b) 一个都不许多
     const values = new Set(result.lines.map(line => line.health))
-    for (const value of values) assert.ok(HEALTH_VALUES.includes(value), 'health 出现闭集外的值: ' + value)
-    assert.deepEqual([...values].sort(), [...HEALTH_VALUES].sort(), '夹具必须覆盖五值闭集（ok/idle/stalled/hibernating/unavailable）')
+    for (const value of values) assert.ok(HEALTH_VALUES.includes(value), 'health 出现五值之外的值（五值之外必须红）: ' + value)
+    // A4 五值闭集：整套夹具必须恰好覆盖 ok|idle|stalled|hibernating|unavailable —— 少一个值、多一个值都必须红。
+    assert.deepEqual([...values].sort(), [...HEALTH_VALUES].sort(), '夹具必须恰好覆盖五值闭集（ok/idle/stalled/hibernating/unavailable）；五值之外必须红')
 
     // §5/§2：全量自洽 + stalledForMs 只在 stalled=true 时出现
     for (const line of result.lines) {
@@ -403,8 +449,146 @@ test('冻结件 §4 公式：两种样本、?? 回退、max 取值、非负截�
   assert.equal(call(sameLine, DEFAULT_THRESHOLD_MS).health, 'ok', '阈值 300000 时 5000ms 必须 ok')
 })
 
+/**
+ * Lead W5 补正 (vi)~(ix)：用例编号对齐 Lead 要求（e33c762 版口径），行为以冻结件 §3/§4 为准。
+ * 仍走真 LineStore + 假 ctx 的 line_list 端到端；只有存储层物理上造不出的行才用 deriveLineHealth 纯函数夹具。
+ */
+test('Lead 补正 (vi) A1：样本缺失（!leaseLive + pending>0 + 无 lastActivityAt）=> unavailable，stalled=false，无 stalledForMs', () => {
+  // 存储层造不出本行：pending 来自 messages 行，而 line_list 的 lastActivityAt = MAX(messages.created_at)，
+  // 只要 pending>0 就必然存在一个 created_at 样本 —— 所以这一行只能用纯函数夹具（与 §3 行 3 同源）。
+  const now = 1_000_000
+  const missing = { pending: 2, lifecycle: 'active', lease: null, lastActivityAt: null }
+  const result = deriveLineHealth(missing, { now, instanceId: SELF, live: true, stalledThresholdMs: DEFAULT_THRESHOLD_MS })
+  assert.equal(result.leaseLive, false, '(vi)/A1：无租约行 => leaseLive=false')
+  assert.equal(result.health, 'unavailable', '(vi)/A1：样本缺失 => health=unavailable（不许猜成 stalled）')
+  assert.equal(result.stalled, false, '(vi)/A1：样本缺失 => stalled 必须 false（J-W4c）')
+  assert.equal(Object.hasOwn(result, 'stalledForMs'), false, '(vi)/A1：样本缺失 => 不得出现 stalledForMs 字段')
+  // 判定不看谓词-1：live 只影响输出，翻转 live 不得改变 health/stalled/字段有无
+  const notLive = deriveLineHealth(missing, { now, instanceId: SELF, live: false, stalledThresholdMs: DEFAULT_THRESHOLD_MS })
+  assert.equal(notLive.health, result.health, '(vi)/A1：live 不影响 health')
+  assert.equal(notLive.stalled, result.stalled, '(vi)/A1：live 不影响 stalled')
+  assert.equal(Object.hasOwn(notLive, 'stalledForMs'), false, '(vi)/A1：live 不影响 stalledForMs 字段有无')
+})
+
+test('Lead 补正 (vii) A2：retired => unavailable、stalled=false、无 stalledForMs；retired 也不得被算成 stalled', async () => {
+  const harness = await boot()
+  try {
+    const result = await harness.tools.invoke('line_list', {}, { agent: harness.agentFor('sess-manager') })
+    const byLabel = new Map(result.lines.map(line => [line.label, line]))
+
+    // 造法一：retired 但本实例仍持有效租约（证明行 2 优先于行 7 => 不是 ok）
+    const retired = byLabel.get('retired')
+    assert.ok(retired, '缺少 retired 夹具线')
+    assert.equal(retired.lifecycle, 'retired', 'retired 夹具必须 lifecycle=retired')
+    assert.equal(retired.leaseLive, true, 'retired 夹具仍持本实例有效租约（用于证明判定顺序）')
+    assert.equal(retired.health, 'unavailable', '(vii)/A2：retired => health=unavailable（优先于行 7 的 ok）')
+    assert.equal(retired.stalled, false, '(vii)/A2：retired 不得 stalled=true')
+    assertNoMs(retired, 'retired', '(vii)/A2')
+
+    // 造法二（R-5 定点）：retired + 无租约 + pending>0 + 旧样本 —— 删掉行 2 它会落进行 4 变 stalled
+    const stale = byLabel.get('retired-stale')
+    assert.ok(stale, '缺少 retired-stale 夹具线')
+    assert.equal(stale.lifecycle, 'retired', 'retired-stale 夹具必须 lifecycle=retired')
+    assert.equal(stale.lease, null, 'retired-stale 夹具必须无 lease 行')
+    assert.equal(stale.pending > 0, true, 'retired-stale 夹具必须 pending>0')
+    assert.ok(stale.lastActivityAt !== null && Date.now() - Number(stale.lastActivityAt) >= DEFAULT_THRESHOLD_MS,
+      'retired-stale 的活动样本必须已过阈值（否则“被算成 stalled”不可观测）')
+    assert.equal(stale.health, 'unavailable', '(vii)/A2：retired + pending>0 + 无租约 => unavailable（不是 stalled）')
+    assert.equal(stale.stalled, false, '(vii)/A2：retired 不得被算成 stalled=true')
+    assertNoMs(stale, 'retired-stale', '(vii)/A2')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('Lead 补正 (viii) A3：默认阈值四个边界（250000 / 299000 / 301000 / 恰好 = 阈值）', async () => {
+  const harness = await boot()
+  try {
+    const result = await harness.tools.invoke('line_list', {}, { agent: harness.agentFor('sess-manager') })
+    const byLabel = new Map(result.lines.map(line => [line.label, line]))
+    // 冻结件 §4：阈值只从配置归一化处读，测试里不写 300000 字面量。
+    const threshold = DEFAULT_THRESHOLD_MS
+
+    for (const [label, ageMs, human] of [
+      ['boundary-250s', 250_000, '4分10秒'],
+      ['boundary-299s', 299_000, '4分59秒'],
+    ]) {
+      const line = byLabel.get(label)
+      assert.ok(line, '缺少 ' + label + ' 夹具线')
+      assert.equal(line.leaseLive, false, label + '：夹具必须无有效租约')
+      assert.equal(line.pending > 0, true, label + '：夹具必须 pending>0')
+      assert.ok(line.lastActivityAt !== null && Date.now() - Number(line.lastActivityAt) >= ageMs,
+        label + '：活动样本年龄必须 >= ' + ageMs + 'ms')
+      assert.equal(line.health, 'ok', '(viii)/A3：' + ageMs + 'ms（' + human + '）< 阈值 ' + threshold + ' => ok')
+      assert.equal(line.stalled, false, '(viii)/A3：' + ageMs + 'ms 未到阈值 => stalled=false')
+      assertNoMs(line, label, '(viii)/A3 低于阈值')
+    }
+
+    // 301000ms（5分01秒）> 阈值 => stalled，且必带 >= 阈值的 stalledForMs
+    const above = byLabel.get('boundary-301s')
+    assert.ok(above, '缺少 boundary-301s 夹具线')
+    assert.equal(above.leaseLive, false, 'boundary-301s：夹具必须无有效租约')
+    assert.equal(above.pending > 0, true, 'boundary-301s：夹具必须 pending>0')
+    assert.equal(above.health, 'stalled', '(viii)/A3：301000ms（5分01秒）> 阈值 => stalled')
+    assert.equal(above.stalled, true, '(viii)/A3：301000ms => stalled=true')
+    assert.ok(Object.hasOwn(above, 'stalledForMs'), '(viii)/A3：stalled=true 必带 stalledForMs')
+    assert.ok(above.stalledForMs >= threshold, '(viii)/A3：stalled=true 时 stalledForMs 必须 >= 阈值，实际=' + above.stalledForMs)
+    // 时序自检：求值时刻只可能晚于播种时刻，用 301s 行反推漂移，保证 299s 边界可判
+    const drift = above.stalledForMs - 301_000
+    assert.ok(drift >= 0 && drift < 1_000, '夹具时序：播种到求值漂移必须 0<=drift<1000ms，实际=' + drift + 'ms（否则 299000ms 边界不可判）')
+
+    // 播种年龄恰好 = 阈值：求值时只可能更大 => 必须 stalled（>= 语义）
+    const equal = byLabel.get('boundary-equal')
+    assert.ok(equal, '缺少 boundary-equal 夹具线')
+    assert.equal(equal.health, 'stalled', '(viii)/A3：样本年龄恰好 = 阈值 => stalled（>= 闭区间）')
+    assert.equal(equal.stalled, true, '(viii)/A3：恰好 = 阈值 => stalled=true')
+    assert.ok(equal.stalledForMs >= threshold, '(viii)/A3：恰好 = 阈值时 stalledForMs 必须 >= 阈值，实际=' + equal.stalledForMs)
+
+    // 存储层求值时刻必晚于播种时刻，钉不住“恰好相等”这一形态；闭区间精确形态用冻结 now 的纯函数补一刀。
+    const frozen = 5_000_000
+    const derive = (ageMs) => deriveLineHealth(
+      { pending: 1, lifecycle: 'active', lease: null, lastActivityAt: frozen - ageMs },
+      { now: frozen, instanceId: SELF, live: false, stalledThresholdMs: threshold },
+    )
+    const atThreshold = derive(threshold)
+    assert.equal(atThreshold.stalledForMs, threshold, '(viii)/A3：冻结 now 下 stalledForMs 恰好 = 阈值')
+    assert.equal(atThreshold.stalled, true, '(viii)/A3：stalledForMs === 阈值必须 stalled（>= 闭区间，不是 >）')
+    assert.equal(atThreshold.health, 'stalled', '(viii)/A3：stalledForMs === 阈值 => health=stalled')
+    const oneBelow = derive(threshold - 1)
+    assert.equal(oneBelow.stalled, false, '(viii)/A3：阈值 - 1ms 必须 stalled=false（证明边界不是 > 的严格不等式）')
+    assert.equal(oneBelow.health, 'ok', '(viii)/A3：阈值 - 1ms => ok')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('Lead 补正 (ix) A5：!leaseLive && pending=0 => idle，且不看 live（live=true 也必须 idle）', async () => {
+  const harness = await boot()
+  try {
+    const result = await harness.tools.invoke('line_list', {}, { agent: harness.agentFor('sess-manager') })
+    const byLabel = new Map(result.lines.map(line => [line.label, line]))
+
+    for (const [label, live] of [['idle-live', true], ['idle-dead', false]]) {
+      const line = byLabel.get(label)
+      assert.ok(line, '缺少 ' + label + ' 夹具线')
+      assert.equal(line.live, live, label + '：夹具的 Session 是否在进程内（期望 live=' + live + '）')
+      assert.equal(line.lease, null, label + '：夹具必须无 lease 行')
+      assert.equal(line.leaseLive, false, label + '：无租约 => leaseLive=false')
+      assert.equal(line.pending, 0, label + '：夹具必须 pending=0')
+      assert.equal(line.health, 'idle', '(ix)/A5：!leaseLive && pending=0 => idle（' + label + '，live=' + live + '）')
+      assert.equal(line.stalled, false, '(ix)/A5：idle 不得 stalled=true（' + label + '）')
+      assertNoMs(line, label, '(ix)/A5 行 6')
+    }
+    // 两条同判：证明行 6 只读谓词-2，不读谓词-1（R-6 定点）
+    assert.equal(byLabel.get('idle-live').health, byLabel.get('idle-dead').health,
+      '(ix)/A5：live=true 与 live=false 两条都必须 idle —— 判定不读谓词-1')
+  } finally {
+    await harness.close()
+  }
+})
+
 if (reverseMode === '') {
-  for (const key of ['1', '2', '3', '4']) {
+  for (const key of ['1', '2', '3', '4', '5', '6']) {
     test('W5 反向 ' + REVERSE_MUTATIONS[key].name + ' 后判据必须红', () => {
       const { NODE_TEST_CONTEXT: _ignored, ...baseEnv } = process.env
       const result = spawnSync(process.execPath, ['--test', fileURLToPath(import.meta.url)], {
