@@ -37,6 +37,7 @@ English | [中文](KNOWN_ISSUES.md)
 | G12 | No message priority (jump the queue) | The queue is time-ordered; P0 instructions cannot jump ahead | **Not planned**: conflicts with at-least-once + ack ordering semantics until designed |
 | G13 | No line grouping / subteam labels | The department view expresses hierarchy, not cross-cutting groups like "production/QA" | 0.10.0 evaluation |
 | G14 | ✅ Closed in **0.8.1**: the published package did not ship its own verification gates | 0.8.0's `files` omitted `scripts/`, so business-smoke and the two gates were not inside the package | 0.8.1 adds `scripts` to `files` |
+| G15 | `line_wake` ignores live (fake wake) / `line_send` ignores target live (silent queued) | when the session is not running, `line_wake` returns `already:true` and does nothing (`lib/index.js:475`), and `line_send` still returns `queued` while the message is never processed (`lib/store.js:345-360`) — measured to cause **21.4 hours** of silent pipeline stall | **0.14.4 P7** (criteria J-W1~J-W4, with reverse checks; evidence in `docs/FIELD-REPORT-0.14.2-ISSUES.md`) |
 
 ## 3. Known traps (usage and operations)
 
@@ -51,7 +52,7 @@ English | [中文](KNOWN_ISSUES.md)
 | K7 | Opening a line's Session in another DSH process | `session/writer-held`; close that view or give the line a dedicated Session |
 | K8 | Users who patched 0.3.5 locally | Title renaming was patched into `lib/index.js`/`lib/tools.js`; 0.6.x ships `line_rename`, so the patch can be reverted |
 | K9 | MACS client local spool may replay messages that are already terminal on the platform | Entries whose platform `delivery_status=read/expired/deleted` **must be dropped, never injected** (query platform status by mid before replay; drop if unknown). Root fix lives in `packages/lions_client` (owner=macs-backend-2); the plugin does not implement it | Gate: `node scripts/check-spool-replay-age.cjs` (in the **lions repo**, not this repo); mark "fixed" once the client ships the fix |
-
+| K10 | `line_wake` falsely succeeds and messages pile up silently when the session is not running (P1-A / P1-B) | **Symptom**: `line_list` shows `live=false` with `pending>0` (`status` still reads online, which is misleading); `line_wake` returns `already:true` without starting the session and pending does not drop; `line_send` still returns `queued`. **Self-help**: two steps — `line_hibernate` then `line_wake` (forces the delivery loop to restart). **Real fix**: 0.14.4 P7 |
 ## 4. How to report a problem
 
 Include all four; missing one makes triage hard:
