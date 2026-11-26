@@ -8,7 +8,9 @@
 //       当前红集合 ⊆ 基线 -> PASS/BASELINE + exit 0；出现基线外新红 -> 逐条 NEW RED + exit 1
 //   node check-mechanism-coverage.mjs --ledger <台账.json> --repo <仓库> --baseline-write <基线.tsv>
 //       重新生成基线（人工用；CI 不调用）
-//   node check-mechanism-coverage.mjs --selftest                                    # 空台账必须红
+//   node check-mechanism-coverage.mjs --selftest
+//       变异自检 N1–N4：在 mkdtemp 副本上分别造「删 R 证据 / 基线含台账外 id / 基线缺失 /
+//       只写'设计上支持'空话」四种缺陷，断言检查器逐项咬住；SELFTEST: PASS (4/4) -> exit 0
 // 退出码：
 //   0 通过（无红，或红集合被基线覆盖） 1 有红/出现基线外新红
 //   3 参数用法错误（未知参数、缺参数值、参数冲突）—— 与数据问题区分
@@ -21,8 +23,11 @@
 //   R5 边界与退路非空      boundaries 非空 + fallback 非空
 //   R6 文档落点            docs[] 每项文件必须存在
 // 另：lib/tools.js 里的每个工具都必须在台账登记（tool:<name>），否则记为未登记红。
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { guardArgs } from './lib/args-guard.mjs'
 
 const EXIT_PASS = 0
@@ -54,6 +59,7 @@ guardArgs({
     'node scripts/check-mechanism-coverage.mjs --ledger criteria/mechanism-ledger.json --repo . --baseline criteria/mechanism-baseline.tsv',
     'node scripts/check-mechanism-coverage.mjs --ledger criteria/mechanism-ledger.json --repo . --baseline criteria/mechanism-baseline.tsv --json',
     'node scripts/check-mechanism-coverage.mjs --ledger criteria/mechanism-ledger.json --repo . --baseline-write criteria/mechanism-baseline.tsv',
+    'node scripts/check-mechanism-coverage.mjs --selftest',
   ],
   argHelp: {
     '--ledger': '机制台账 JSON（必填）',
@@ -63,7 +69,7 @@ guardArgs({
     '--json': '只输出机器可读 JSON（verdict/red/baseline）',
     '--report': '打印报告，始终 rc=0',
     '--check': '打印报告，有红 rc=1（不带 --baseline 时的现状语义）',
-    '--selftest': '负向自测：空台账必须判红',
+    '--selftest': '变异自检 N1–N4：mkdtemp 副本造缺陷，逐项断言检查器咬住（4/4 才 PASS）',
   },
 })
 
@@ -212,14 +218,163 @@ function readJson(file, what) {
   try { return JSON.parse(readFileSync(file, 'utf8')) } catch (e) { console.error('数据问题：' + what + ' 无法解析为 JSON: ' + e.message); process.exit(EXIT_DATA) }
 }
 
+// ---------- --selftest：变异自检（N1–N4）----------
+// 判据必须能证明自己会咬人：在 mkdtemp 副本上造 4 种已知缺陷，断言检查器分别报出对应判定。
+// 全程不写仓库文件：台账/基线先复制到临时目录，--repo 指向本仓库（只读）。
+const SELF_FILE = fileURLToPath(import.meta.url)
+const SELF_ROOT = resolve(dirname(SELF_FILE), '..')
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function runChecker(argv) {
+  const r = spawnSync(process.execPath, [SELF_FILE, ...argv], { cwd: SELF_ROOT, encoding: 'utf8', timeout: 180_000 })
+  return {
+    status: r.status,
+    stdout: String(r.stdout || ''),
+    out: String(r.stdout || '') + String(r.stderr || ''),
+    error: r.error,
+  }
+}
+function lastLine(text) {
+  const lines = String(text).trim().split(/\r?\n/).filter(Boolean)
+  const s = lines.length ? lines[lines.length - 1] : ''
+  return s.length > 160 ? s.slice(0, 160) + '…' : s
+}
+// 只取基线里真正参与判定的 id（跳过注释/空行），用于判断某机制当前是否"绿"
+function baselineIds(text) {
+  const ids = new Set()
+  for (const line of String(text).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue
+    const id = line.split('\t')[0].trim()
+    if (id) ids.add(id)
+  }
+  return ids
+}
+
+function runSelftest() {
+  const results = []
+  const check = (label, ok, detail = '') => {
+    results.push({ label, ok })
+    console.log('[' + label + '] ' + (ok ? 'PASS' : 'FAIL') + (detail ? '  ' + detail : ''))
+  }
+  const finish = () => {
+    const pass = results.filter((r) => r.ok).length
+    const ok = pass === results.length && results.length === 4
+    console.log('SELFTEST: ' + (ok ? 'PASS' : 'FAIL') + ' (' + pass + '/' + results.length + ')')
+    return ok ? EXIT_PASS : EXIT_RED
+  }
+  let tmpRoot = ''
+  try {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'mechanism-selftest-'))
+    const ledgerSrc = join(SELF_ROOT, 'criteria', 'mechanism-ledger.json')
+    const baselineSrc = join(SELF_ROOT, 'criteria', 'mechanism-baseline.tsv')
+    const missing = [ledgerSrc, baselineSrc].filter((p) => !existsSync(p))
+    if (missing.length) {
+      check('N0', false, '缺少自检素材，无法构造变异: ' + missing.join(', '))
+      return finish()
+    }
+    const ledgerText = readFileSync(ledgerSrc, 'utf8')
+    const baselineText = readFileSync(baselineSrc, 'utf8')
+    let ledger
+    try { ledger = JSON.parse(ledgerText) } catch (e) {
+      check('N0', false, '台账不是合法 JSON: ' + e.message)
+      return finish()
+    }
+    const mechanisms = Array.isArray(ledger.mechanisms) ? ledger.mechanisms : []
+    const baseIds = baselineIds(baselineText)
+    // 每种缺陷只在自己的子目录里做副本，互不污染
+    const stage = (name) => {
+      const dir = join(tmpRoot, name)
+      mkdirSync(dir, { recursive: true })
+      const led = join(dir, 'ledger.json')
+      const base = join(dir, 'baseline.tsv')
+      writeFileSync(led, ledgerText)
+      writeFileSync(base, baselineText)
+      return { dir, led, base }
+    }
+
+    // N1 台账里删掉一个机制的 R 证据字段 -> 该机制由绿转红（缺失码出现 R4），--baseline 报 NEW RED、rc=1
+    {
+      const s = stage('n1')
+      const target = mechanisms.find((m) => m && m.id && !baseIds.has(m.id)
+        && Array.isArray(m.reverse) && m.reverse.length > 0)
+      if (!target) {
+        check('N1', false, '台账里没有「当前绿（不在基线）且有 R 证据」的机制，无法构造删证据场景')
+      } else {
+        // 控制组：未变异副本必须绿 —— 否则后面的红不能归因于变异
+        const before = runChecker(['--ledger', s.led, '--repo', SELF_ROOT, '--baseline', s.base])
+        const greenRe = new RegExp('^PASS\\s+' + escapeRe(target.id) + '(\\s|$)', 'm')
+        const wasGreen = before.status === 0 && greenRe.test(before.out)
+        const mutated = JSON.parse(ledgerText)
+        const victim = mutated.mechanisms.find((m) => m.id === target.id)
+        delete victim.reverse
+        writeFileSync(s.led, JSON.stringify(mutated, null, 2) + '\n')
+        const after = runChecker(['--ledger', s.led, '--repo', SELF_ROOT, '--baseline', s.base])
+        const newRed = after.out.includes('NEW RED: ' + target.id + ' (R4)')
+        const ok = wasGreen && after.status === 1 && newRed && /MECHANISM_BASELINE: RED/.test(after.out)
+        check('N1', ok, '目标=' + target.id + ' 控制组rc=' + before.status + (wasGreen ? '(绿)' : '(非绿)')
+          + ' 删R证据后rc=' + after.status + (newRed ? ' 报NEW RED(R4)' : ' 未报NEW RED(R4)') + ' 末行=' + lastLine(after.out))
+      }
+    }
+
+    // N2 基线里塞一个台账中不存在的 id -> rc=4（数据错误），不得当成 PASS
+    {
+      const s = stage('n2')
+      const foreignId = 'm-selftest-unknown-' + process.pid
+      writeFileSync(s.base, baselineText.replace(/\s*$/, '') + '\n' + foreignId + '\tR4\n')
+      const r = runChecker(['--ledger', s.led, '--repo', SELF_ROOT, '--baseline', s.base])
+      const ok = r.status === 4
+        && /未知 id|unknown/i.test(r.out)
+        && !/MECHANISM_BASELINE: PASS/.test(r.out)
+        && !/MECHANISM_COVERAGE: PASS/.test(r.out)
+      check('N2', ok, '注入台账外 id=' + foreignId + ' rc=' + r.status + ' 末行=' + lastLine(r.out))
+    }
+
+    // N3 基线文件缺失 -> rc=4（fail-closed），不得静默降级为「无基线运行」或 rc=0
+    {
+      const s = stage('n3')
+      const absent = join(s.dir, 'absent-baseline.tsv')
+      const r = runChecker(['--ledger', s.led, '--repo', SELF_ROOT, '--baseline', absent])
+      const ok = r.status === 4
+        && /基线文件不存在/.test(r.out)
+        && !/(MECHANISM_BASELINE|MECHANISM_COVERAGE): PASS/.test(r.out)
+      check('N3', ok, '基线路径不存在 rc=' + r.status + ' 末行=' + lastLine(r.out))
+    }
+
+    // N4 某机制只写「设计上支持」式空话（无可定位判据）-> 该机制必须红（R2 类缺失）
+    {
+      const s = stage('n4')
+      const target = mechanisms.find((m) => m && m.id && !baseIds.has(m.id)) || mechanisms[0]
+      if (!target) {
+        check('N4', false, '台账为空，无法构造空话判据')
+      } else {
+        const mutated = JSON.parse(ledgerText)
+        const victim = mutated.mechanisms.find((m) => m.id === target.id)
+        // 判据写成不可定位的散文（带机制 id 保证仓库文本里不会恰好出现）
+        victim.criteria = ['设计上支持（' + target.id + ' 无需判据，无可定位判据）']
+        writeFileSync(s.led, JSON.stringify(mutated, null, 2) + '\n')
+        const r = runChecker(['--ledger', s.led, '--repo', SELF_ROOT, '--check', '--json'])
+        let parsed = null
+        try { parsed = JSON.parse(r.stdout) } catch { parsed = null }
+        const row = parsed && Array.isArray(parsed.red) ? parsed.red.find((x) => x && x.id === target.id) : null
+        const ok = r.status === 1 && !!row
+          && Array.isArray(row.codes) && row.codes.includes('R2')
+          && Array.isArray(row.missing) && row.missing.some((x) => /R2/.test(String(x)))
+        check('N4', ok, '目标=' + target.id + ' 判据改为空话 rc=' + r.status
+          + (row ? ' 缺失码=' + row.codes.join(';') : ' 未进红名单'))
+      }
+    }
+
+    return finish()
+  } catch (e) {
+    check('SELFTEST', false, '自检构造异常: ' + (e && e.message ? e.message : String(e)))
+    return finish()
+  } finally {
+    if (tmpRoot) { try { rmSync(tmpRoot, { recursive: true, force: true }) } catch { /* best effort */ } }
+  }
+}
+
 if (mode === 'selftest') {
-  // 负向自测：空台账必须判红（证明门禁不是恒绿）
-  const tmp = { mechanisms: [] }
-  const res = judge(tmp, repo)
-  const red = printReport(res)
-  const ok = red > 0
-  console.log(ok ? 'SELFTEST: PASS（空台账被咬住）' : 'SELFTEST: FAIL（空台账竟然绿了）')
-  process.exit(ok ? EXIT_PASS : EXIT_RED)
+  process.exit(runSelftest())
 }
 
 if (!ledger || !existsSync(ledger)) { console.error('参数错误：--ledger 必须是存在的文件'); process.exit(EXIT_DATA) }
@@ -240,7 +395,8 @@ function loadBaselineOrDie(file) {
   const ledgerIds = new Set((led.mechanisms || []).map(m => m.id))
   const foreign = parsed.rows.filter(r => !ledgerIds.has(r.id)).map(r => r.id)
   if (foreign.length) {
-    console.error('数据问题：基线含台账里不存在的 id: ' + foreign.join(', '))
+    // 文案里显式写「未知 id / unknown id」：验收器与自检 N2 都靠它区分「数据错误」与「参数错误」
+    console.error('数据问题：基线含台账中不存在的 id（未知 id / unknown id）: ' + foreign.join(', '))
     process.exit(EXIT_DATA)
   }
   return parsed
