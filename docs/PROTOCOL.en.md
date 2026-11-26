@@ -123,8 +123,9 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
     line_handoff({ line, format?: "md" | "json", limit?: number })
     line_rename({ line, title })
 
-- retired: line_send returns LINE_RETIRED; the Session and history are kept; it cannot be woken.
-- hibernating (0.10.0+): inbound delivery and outbound sends return LINE_HIBERNATING; the lease is released; the Session and history are kept; only a manager can `line_wake` it (retired lines cannot be woken).
+- retired: line_send returns `delivery:'refused'` + `reason:'retired'` (the store layer still throws LINE_RETIRED); the Session and history are kept; it cannot be woken.
+- hibernating (0.10.0+): inbound delivery stops and outbound sends return `delivery:'refused'` + `reason:'hibernating'` (the store layer still throws LINE_HIBERNATING); the lease is released; the Session and history are kept; only a manager can `line_wake` it (retired lines cannot be woken).
+- Delivery states (0.14.4): line_send always returns `delivery` (`pending` / `deferred` / `refused`), `targetLeaseLive` (this instance holds a live lease on the target line, predicate-2), and `targetLive` (the target Session is in this process; for comparison only, never used to decide delivery). `deferred` carries `reason:'not-running'`; `refused` carries `reason` (`not-found` / `retired` / `hibernating`) and never writes a message row; `pending` and `deferred` still enqueue `state:'queued'` (enqueue semantics unchanged).
 - rebind: atomically switches lines.session_id and increments generation; the old Session is never deleted.
 - migrate=queued: queued/claimed messages move to the new Session; delivered/acked are never re-delivered.
 - migrate=none: returns LINE_BACKLOG_NOT_EMPTY if the backlog is non-empty.

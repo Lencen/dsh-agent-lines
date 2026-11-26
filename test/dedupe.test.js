@@ -2,11 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LineStore } from '../lib/store.js'
 import { dedupeDigest } from '../lib/protocol.js'
 import { registerToolsForAgent } from '../lib/tools.js'
+import { raceConcurrentSends } from './helpers/send-race.js'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 function storeHarness() {
   const dir = mkdtempSync(join(tmpdir(), 'agent-lines-dedupe-'))
@@ -53,6 +57,94 @@ test('explicit idempotencyKey remains exact-once', () => {
     const second = h.store.send({ agentId: 'agent-demo', fromLine: 'manager', to: 'worker', text: 'k', idempotencyKey: 'fixed-1' })
     assert.equal(second.id, first.id)
     assert.equal(second.deduplicated, true)
+  } finally { h.cleanup() }
+})
+
+// ---------------------------------------------------------------------------
+// W7 / 判据 (iv) 扩充：同一 idempotencyKey 的并发去重（真并发，不是顺序调用）
+//
+// 顺序调用本来就能命中 SELECT-then-INSERT 的去重分支；真正需要钉住的是「两个连接同时看到空表」。
+// 这里用两个子进程各开一条 sqlite 连接，父进程用第三方写锁屏障让两者的 INSERT 同时排队
+// （见 test/helpers/send-race.js），因此：
+//   - 有 messages.idempotency_key 的 UNIQUE 约束（正常模式）=> 只有 1 行落地；
+//   - 去掉 UNIQUE（R-W7-2 的变异）=> 两行落地，本判据必红。
+// ---------------------------------------------------------------------------
+const RACE_STORE_CHILD = [
+  "const { writeFileSync } = await import('node:fs')",
+  "const { LineStore } = await import(process.env.STORE_URL)",
+  "const store = new LineStore(process.env.RACE_DB)",
+  "process.stdout.write('READY\\n')",
+  "process.stdin.setEncoding('utf8')",
+  "process.stdin.once('data', () => {",
+  "  try {",
+  "    const row = store.send({ agentId: process.env.RACE_AGENT, fromLine: 'manager', to: 'worker', text: process.env.RACE_TEXT, idempotencyKey: process.env.RACE_KEY })",
+  "    writeFileSync(process.env.RACE_OUT, JSON.stringify({ ok: true, id: row.id, deduplicated: row.deduplicated === true }))",
+  "  } catch (error) {",
+  "    writeFileSync(process.env.RACE_OUT, JSON.stringify({ ok: false, code: String((error && error.code) || error), message: String((error && error.message) || error) }))",
+  "  }",
+  "  store.close()",
+  "  process.exit(0)",
+  "})",
+  "process.stdin.resume()",
+].join('\n')
+
+test('两个进程同刻用同一 idempotencyKey 发送：表内只有 1 行（真并发）', { timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-lines-dedupe-race-'))
+  try {
+    const dbPath = join(dir, 'lines.db')
+    const seed = new LineStore(dbPath)
+    try {
+      seed.acquire({ agentId: 'agent-demo', line: 'manager', sessionId: 's-m', instanceId: 'i-m', ttlMs: 600000 })
+      seed.acquire({ agentId: 'agent-demo', line: 'worker', sessionId: 's-w', instanceId: 'i-w', ttlMs: 600000 })
+    } finally { seed.close() }
+
+    const results = await raceConcurrentSends({
+      dir,
+      dbPath,
+      count: 2,
+      childCode: RACE_STORE_CHILD,
+      env: {
+        STORE_URL: pathToFileURL(join(ROOT, 'lib', 'store.js')).href,
+        RACE_AGENT: 'agent-demo',
+        RACE_TEXT: 'race same key',
+        RACE_KEY: 'race-fixed-1',
+      },
+    })
+
+    for (const result of results) {
+      assert.notEqual(result.ok, 'NO_MARKER', 'race 子进程 ' + result.index + ' 未写结果：' + String(result.stderr ?? ''))
+      if (result.ok === false) {
+        const message = String(result.message ?? '')
+        assert.ok(result.code === 'ERR_SQLITE_ERROR' || result.code === 'SQLITE_CONSTRAINT' || /constraint/i.test(message),
+          '并发第二次只允许 deduplicated 或可识别的唯一约束错误，实际：' + JSON.stringify(result))
+      }
+    }
+    const successes = results.filter((result) => result.ok === true)
+    assert.ok(successes.length >= 1, '至少一个并发发送必须成功：' + JSON.stringify(results))
+    assert.equal(new Set(successes.map((result) => result.id)).size, 1, '并发成功发送必须指向同一行：' + JSON.stringify(successes))
+
+    const store = new LineStore(dbPath)
+    try {
+      const rows = store.db.prepare('SELECT id, state FROM messages WHERE idempotency_key = ?').all('caller:race-fixed-1')
+      assert.equal(rows.length, 1, '同 idempotencyKey 并发后表内必须只有 1 行，实际 ' + rows.length + ' 行：' + JSON.stringify(results))
+      assert.equal(rows[0].state, 'queued')
+      for (const result of successes) assert.equal(result.id, rows[0].id)
+    } finally { store.close() }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('line_send 显式 idempotencyKey 经工具层重复发送仍只落 1 行', async () => {
+  const h = toolHarness()
+  try {
+    const send = h.registered.get('line_send')
+    const first = await send.execute({ to: 'worker', text: 'keyed task', idempotencyKey: 'w7-key-1' }, h.exec('manager'))
+    const second = await send.execute({ to: 'worker', text: 'keyed task', idempotencyKey: 'w7-key-1' }, h.exec('manager'))
+    assert.equal(second.id, first.id, '同 key 的第二次必须返回同一行')
+    assert.equal(second.deduplicated, true)
+    const rows = h.store.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE idempotency_key = ?').get('caller:w7-key-1')
+    assert.equal(Number(rows.n), 1, '同 key 两次经工具层发送后表内必须只有 1 行')
   } finally { h.cleanup() }
 })
 

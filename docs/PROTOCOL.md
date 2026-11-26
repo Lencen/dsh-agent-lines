@@ -115,8 +115,9 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
     line_handoff({ line, format?: "md" | "json", limit?: number })
     line_rename({ line, title })
 
-- retired：line_send 返回 LINE_RETIRED；Session 和消息历史保留；不可唤醒。
-- hibernating（0.10.0+）：入站投递与出站发送均返回 LINE_HIBERNATING；lease 释放；Session 与历史保留；仅 manager 可 `line_wake` 恢复（retired 不可唤醒）。
+- retired：line_send 返回 `delivery:'refused'` + `reason:'retired'`（库层 `store.send` 仍抛 LINE_RETIRED）；Session 和消息历史保留；不可唤醒。
+- hibernating（0.10.0+）：入站投递停止，出站发送返回 `delivery:'refused'` + `reason:'hibernating'`（库层 `store.send` 仍抛 LINE_HIBERNATING）；lease 释放；Session 与历史保留；仅 manager 可 `line_wake` 恢复（retired 不可唤醒）。
+- 投递三态（0.14.4）：line_send 恒返回 `delivery`（`pending` / `deferred` / `refused`）、`targetLeaseLive`（本实例对该目标线持有效租约，谓词-2）、`targetLive`（目标 Session 在本进程，仅供调用方对照，不参与 delivery）。`deferred` 带 `reason:'not-running'`；`refused` 带 `reason`（`not-found` / `retired` / `hibernating`）且不落行；`pending` 与 `deferred` 照旧入队 `state:'queued'`（入队语义不变）。
 - rebind：原子切换 lines.session_id，generation+1；旧 Session 不删除。
 - migrate=queued：queued/claimed 迁移到新 Session；delivered/acked 不重投。
 - migrate=none：backlog 非空时返回 LINE_BACKLOG_NOT_EMPTY。
