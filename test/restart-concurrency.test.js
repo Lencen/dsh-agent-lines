@@ -35,21 +35,36 @@ const LIVE = ['sess-manager', NEW]
 const tmpDirs = []
 
 // 每条反向只改一个文件里唯一的一处锚点
+// S10 挂载守卫（fail-closed）：副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
+function assertExternalDiskMounted(base) {
+  const mounts = readFileSync('/proc/mounts', 'utf8')
+  const probe = base.startsWith('/media/') ? '/media/xiaoqi/数据' : base
+  const mounted = mounts.split('\n').some((line) => line.split(' ')[1] === probe)
+  if (!mounted) {
+    console.error('FATAL 外置盘未挂载: ' + probe + '（/proc/mounts 中无此挂载点）')
+    console.error('       拒绝把副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
+    process.exit(1)
+  }
+}
+
 const REVERSE_MUTATIONS = {
   1: {
     name: 'R-c1 删掉 restart 预约（restarting.add）',
+    expect: 'C3 并发双调用：两路都进 create（预约失效必红）',
     file: 'lib/index.js',
     from: '    restarting.add(label)\n',
     to: '    // 反向 R-c1：预约被人为删除 —— 并发两路都会走到 create\n',
   },
   2: {
     name: 'R-c2 删掉孤儿登记（stampRestartOrphan 调用）',
+    expect: 'C3 孤儿登记：restart_orphan 事件缺失必红',
     file: 'lib/index.js',
     from: '      if (createdSessionId !== null) await stampRestartOrphan({ label, sessionId: createdSessionId, actor, reason, error })',
     to: '      // 反向 R-c2：孤儿登记被人为删除 —— 已建会话静默留下',
   },
   3: {
     name: 'R-c3 把预约挪到 create 之后（孤儿窗口重新打开）',
+    expect: 'C3 孤儿窗口：并发下出现第二个会话/孤儿必红',
     file: 'lib/index.js',
     from: [
       '    restarting.add(label)',
@@ -69,6 +84,7 @@ const REVERSE_MUTATIONS = {
   },
   4: {
     name: 'R-c4 删掉 finally 里的释放（失败一次就锁死）',
+    expect: 'C3 释放：失败后第二次 restart 被锁死必红',
     file: 'lib/index.js',
     from: ['    } finally {', '      restarting.delete(label)', '    }'].join('\n'),
     to: ['    } finally {', '      // 反向 R-c4：释放被人为删除', '    }'].join('\n'),
@@ -87,6 +103,7 @@ async function loadTree() {
   }
   const mutation = REVERSE_MUTATIONS[reverseMode]
   assert.ok(mutation, '未知的 DSH_RESTART_CONCURRENCY_REVERSE=' + reverseMode + '（支持 1|2|3|4）')
+  assertExternalDiskMounted(EXT_BASE)
   mkdirSync(EXT_BASE, { recursive: true })
   const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c3-reverse-'))
   tmpDirs.push(dir)

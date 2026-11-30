@@ -27,9 +27,22 @@ const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
 const reverseMode = process.env.DSH_EMPTY_STATE_READINESS_REVERSE || ''
 const tmpDirs = []
 
+// S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
+function assertExternalDiskMounted(base) {
+  const mounts = readFileSync('/proc/mounts', 'utf8')
+  const probe = base.startsWith('/media/') ? '/media/xiaoqi/数据' : base
+  const mounted = mounts.split('\n').some((line) => line.split(' ')[1] === probe)
+  if (!mounted) {
+    console.error('FATAL 外置盘未挂载: ' + probe + '（/proc/mounts 中无此挂载点）')
+    console.error('       拒绝把整树副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
+    process.exit(1)
+  }
+}
+
 const REVERSE_MUTATIONS = {
   1: {
     name: 'R-l3-1 waitForExpr 退回单次采样（不再轮询）',
+    expect: 'F3 时序未就绪（polls 停留在 0）',
     file: 'scripts/check-empty-state.mjs',
     from: [
       '  let round = 0',
@@ -43,6 +56,7 @@ const REVERSE_MUTATIONS = {
   },
   2: {
     name: 'R-l3-2 删掉取样前就绪闸门（完全不等待数据）',
+    expect: 'F2-a 慢数据未等待（预算内就绪断言失守）',
     file: 'scripts/check-empty-state.mjs',
     from: [
       "      if (injectArg === 'slow-data') {",
@@ -53,9 +67,10 @@ const REVERSE_MUTATIONS = {
       '        // 反向 R-l3-2：取样前就绪闸门被人为删除',
     ].join('\n'),
   },
-  4: {"name":"R-l3-4 COLLECT 稳定谓词退回「非空即返回」","file":"scripts/check-empty-state.mjs","from":"      // F4（维6）：COLLECT 必须「非空**且稳定**」才返回 —— 连续两次取样序列化相等。\n      // 旧实现「非空即返回」会把半截节点交给内容判据（37 个节点按 37 个跑），缺块不可见。\n      // 不稳定时继续等到稳定预算用完；仍不稳定 -> 返回 unstable 标记，由页循环记红（不得返回半截 nodes）。\n      let nodes = JSON.parse(String(await evaluate(COLLECT)))\n      let prevSig = JSON.stringify(nodes)\n      const rendersSeen = [nodes.length]\n      const st0 = Date.now()\n      const STABLE_BUDGET_MS = 4000\n      while (Date.now() - st0 <= STABLE_BUDGET_MS) {\n        if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break\n        await sleep(250)\n        nodes = JSON.parse(String(await evaluate(COLLECT)))\n        prevSig = JSON.stringify(nodes)\n        rendersSeen.push(nodes.length)\n      }\n      const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]\n      if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }\n      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }","to":"      // 反向 R-l3-4：稳定谓词被退回「非空即返回」（半截节点直接交给内容判据）\n      const nodes = JSON.parse(String(await evaluate(COLLECT)))\n      if (nodes.length > 0) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }"},
+  4: {"name":"R-l3-4 COLLECT 稳定谓词退回「非空即返回」","expect":"F4 取样不稳定必须红（FAIL COLLECT 未稳定）","file":"scripts/check-empty-state.mjs","from":"      // F4（维6）：COLLECT 必须「非空**且稳定**」才返回 —— 连续两次取样序列化相等。\n      // 旧实现「非空即返回」会把半截节点交给内容判据（37 个节点按 37 个跑），缺块不可见。\n      // 不稳定时继续等到稳定预算用完；仍不稳定 -> 返回 unstable 标记，由页循环记红（不得返回半截 nodes）。\n      let nodes = JSON.parse(String(await evaluate(COLLECT)))\n      let prevSig = JSON.stringify(nodes)\n      const rendersSeen = [nodes.length]\n      const st0 = Date.now()\n      const STABLE_BUDGET_MS = 4000\n      while (Date.now() - st0 <= STABLE_BUDGET_MS) {\n        if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break\n        await sleep(250)\n        nodes = JSON.parse(String(await evaluate(COLLECT)))\n        prevSig = JSON.stringify(nodes)\n        rendersSeen.push(nodes.length)\n      }\n      const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]\n      if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }\n      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }","to":"      // 反向 R-l3-4：稳定谓词被退回「非空即返回」（半截节点直接交给内容判据）\n      const nodes = JSON.parse(String(await evaluate(COLLECT)))\n      if (nodes.length > 0) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }"},
   3: {
     name: 'R-l3-3 超预算静默放过（不记时序、不跳过内容）',
+    expect: 'F2-b 未就绪被静默放过（时序红应出现而未出现）',
     file: 'scripts/check-empty-state.mjs',
     from: [
       "          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')",
@@ -78,7 +93,8 @@ function localTmp(prefix) {
 function prepareTree() {
   if (reverseMode === '') return { root: ROOT, script: join(ROOT, 'scripts', 'check-empty-state.mjs'), reverse: null }
   const mutation = REVERSE_MUTATIONS[reverseMode]
-  assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1|2|3）')
+  assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1|2|3|4）')
+  assertExternalDiskMounted(EXT_BASE)
   mkdirSync(EXT_BASE, { recursive: true })
   const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c2-reverse-'))
   tmpDirs.push(dir)
@@ -115,6 +131,10 @@ function runCheck(args, env = {}) {
     env: Object.assign(childEnv, env),
   })
   const output = String(child.stdout || '') + String(child.stderr || '')
+  // S11：被信号杀（child.status === null）不得当成「红」，也不得当成绿 —— 显式判不可判。
+  if (child.status === null) {
+    throw new Error('[不可判] 子进程被信号 ' + (child.signal || 'null') + ' 终止（timeout=300000ms），本轮结论不可用（不是红也不是绿）：' + output.slice(-800))
+  }
   return { status: child.status, output, reverse: REVERSE }
 }
 

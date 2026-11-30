@@ -23,15 +23,29 @@ const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
 const reverseMode = process.env.DSH_DOCS_CONSISTENCY_REVERSE || ''
 const tmpDirs = []
 
+// S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
+function assertExternalDiskMounted(base) {
+  const mounts = readFileSync('/proc/mounts', 'utf8')
+  const probe = base.startsWith('/media/') ? '/media/xiaoqi/数据' : base
+  const mounted = mounts.split('\n').some((line) => line.split(' ')[1] === probe)
+  if (!mounted) {
+    console.error('FATAL 外置盘未挂载: ' + probe + '（/proc/mounts 中无此挂载点）')
+    console.error('       拒绝把整树副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
+    process.exit(1)
+  }
+}
+
 const REVERSE_MUTATIONS = {
   1: {
     name: 'R-C19-1 删掉 PROTOCOL.md「时间字段口径」整节',
+    expect: 'P3-D：C19 必红（rc!=0 且 C19.pass=false）',
     kind: 'delete-section',
     file: 'docs/PROTOCOL.md',
     anchor: '## 时间字段口径（0.14.4+，P3-D）',
   },
   2: {
     name: 'R-C19-2 改掉 C19 need 表锚点句（last_seen = step 边界）',
+    expect: 'P3-D：C19 必红（同义改写也必须咬住）',
     kind: 'replace',
     file: 'docs/PROTOCOL.md',
     from: '`lines.last_seen`（库字段）= **step 边界**',
@@ -60,6 +74,7 @@ function prepareTree() {
   if (reverseMode === '') return ROOT
   const mutation = REVERSE_MUTATIONS[reverseMode]
   assert.ok(mutation, '未知的 DSH_DOCS_CONSISTENCY_REVERSE=' + reverseMode + '（支持 1|2）')
+  assertExternalDiskMounted(EXT_BASE)
   mkdirSync(EXT_BASE, { recursive: true })
   const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c19-reverse-'))
   tmpDirs.push(dir)
@@ -90,6 +105,10 @@ test.after(() => {
 
 function gate(tree) {
   const run = spawnSync(process.execPath, ['scripts/check-docs-consistency.mjs', '--json'], { cwd: tree, encoding: 'utf8', timeout: 600_000 })
+  // S11：被信号杀（run.status === null）不得当成红，也不得当成绿 —— 显式判不可判。
+  if (run.status === null) {
+    throw new Error('[不可判] 文档门禁子进程被信号 ' + (run.signal || 'null') + ' 终止（timeout=600000ms），本轮结论不可用（不是红也不是绿）')
+  }
   const out = String(run.stdout ?? '')
   const brace = out.indexOf('{')
   let payload = null
