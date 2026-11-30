@@ -80,7 +80,12 @@ const REVERSE_MUTATIONS = {
     expect: 'F2-b 未就绪被静默放过（时序红应出现而未出现）',
     file: 'scripts/check-empty-state.mjs',
     from: [
-      "          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')",
+      '          const frames = []',
+      '          for (let fi = 0; fi < 2; fi++) {',
+      "            try { frames.push(Number(await evaluate(\"document.querySelectorAll('.bd-unavailable').length\"))) } catch { frames.push(-1) }",
+      '            if (fi === 0) await sleep(250)',
+      '          }',
+      "          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（就绪闸门；renders=' + frames.length + ' nodes=' + frames.join('/') + '）')",
       '          if (!timingSkipped.includes(path)) timingSkipped.push(path)',
       '          continue',
     ].join('\n'),
