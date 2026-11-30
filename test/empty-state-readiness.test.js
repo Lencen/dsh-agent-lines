@@ -205,6 +205,8 @@ test('F3 无注入 -> 与现状等价（counts 三条并列断言，基线来自
   assert.equal(failLineCount(output), 0, '绿轮不得出现任何 FAIL 行')
   assert.match(output, /EMPTY_STATE_READINESS: waited=0/)
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/)
+  // 反遮蔽（lead 12:42 护栏④b）：跳过只能发生在真超时；绿轮若出现 TIMING_SKIPPED 就说明闸门在乱跳过。
+  assert.doesNotMatch(output, /EMPTY_STATE_TIMING_SKIPPED/, '绿轮不得出现 TIMING_SKIPPED（否则「未就绪跳过」成了常开遮羞布）')
 })
 test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据），且 red 因写明 renders/nodes', { timeout: 300_000 }, () => {
   const { status, output } = runCheck(['--inject=unstable-collect'])
@@ -225,4 +227,17 @@ test('F5 部分渲染（删 3 个块容器）-> 内容判据必须咬住（按 C
   const counts = parseCounts(output)
   assert.equal(counts.judged, BASELINE.judged, '夹具删节点不该让判据条数变化（少判=假绿）')
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=content/, '这是内容违约，归因必须是 content（不是 timing）')
+})
+
+test('F6 反遮蔽：预算内注入真实内容缺陷 -> 必须红成 content（不许被「未就绪跳过」吞掉）', { timeout: 300_000 }, () => {
+  // lead 12:42 护栏④a：F2 的实现是「未就绪 -> 跳过内容判据」，若就绪闸门本身坏了会整体跳过而 F2 仍绿；
+  // 这里用预算充足 + 真实内容缺陷（删 3 个块容器）证明：内容违约照样红成 content，且没有任何页面被跳过。
+  const { status, output } = runCheck(['--inject=drop-blocks', '--drop-n=3'])
+  assert.equal(status, 1, '预算内真实内容缺陷必须红\n' + output.slice(-2000))
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=content/, '这是内容违约，归因必须是 content（不是 timing）')
+  assert.doesNotMatch(output, /EMPTY_STATE_TIMING_SKIPPED/, '预算内不得有任何页面被时序跳过（有就是闸门坏了）')
+  assert.match(output, /EMPTY_STATE_READINESS: waited=0/, '预算内 waited 必须是 0')
+  const counts = parseCounts(output)
+  assert.equal(counts.judged, BASELINE.judged, '内容判据必须照判满（judged 与基线一致）')
+  assert.ok(failLineCount(output) > 0, '必须真的有内容 FAIL 行')
 })
