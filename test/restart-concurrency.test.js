@@ -1,0 +1,173 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { LineStore } from '../lib/store.js'
+import { createPluginHarness } from '../scripts/lib/plugin-harness.mjs'
+
+// ============================================================================
+// P3-B-c1（0.14.4）判据：restart 的「预约」窗口与孤儿处置。
+//   缺陷：restartLine 在 create 与 rebindLine 之间没有锁 —— 并发进来会各建一个 Session，
+//         败者留下的会话没有任何登记（失败可见、代价不可见）。
+//   判据：C3-a 并发只造 1 个会话 ｜ C3-a2 窗口内 line_rebind 必被拒 ｜
+//         C3-b 已建会话必须登记（restart_orphan + detail.disposal）｜ C3-c 锁必须释放。
+// 与 test/restart.test.js 分开：那边是顺序语义（wake/restart/hibernate 的边界），
+// 这边是并发/失败路径；混在一起会让「顺序用例红了」和「并发用例红了」分不清。
+// ============================================================================
+
+const AGENT = 'agent-restart-c3'
+const SELF = 'inst-c3-self'
+const OTHER = 'inst-c3-other'
+const NEW = 'sess-c3-new'
+const GHOST = 'sess-c3-ghost'
+const LIVE = ['sess-manager', NEW]
+const tmpDirs = []
+
+function tmpBase(prefix = 'agent-lines-c3-') {
+  const dir = mkdtempSync(join(process.env.DSH_PLUGIN_HARNESS_TMP || tmpdir(), prefix))
+  tmpDirs.push(dir)
+  return dir
+}
+
+test.after(() => {
+  for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
+})
+
+function seeded(dbPath, now = Date.now()) {
+  const store = new LineStore(dbPath)
+  // 夹具：Session 不在本进程 + 租约在别的实例 => restart 必须重建（不是 already 短路）
+  store.acquire({ agentId: AGENT, line: 'stale', sessionId: 'sess-stale', instanceId: OTHER, ttlMs: 600_000, now })
+  store.setLifecycle({ agentId: AGENT, line: 'stale', lifecycle: 'active', now })
+  store.close()
+  return now
+}
+
+async function boot({ create } = {}) {
+  const created = []
+  const renames = []
+  const harness = createPluginHarness({
+    agentId: AGENT,
+    lines: [{ label: 'manager', sessionId: 'sess-manager', role: '负责人' }],
+    liveSessions: LIVE,
+    tmpBase: tmpBase(),
+    sessionController: {
+      async create(args) {
+        created.push(args)
+        return create === undefined ? { sessionId: NEW } : await create(args)
+      },
+      async prompt() { return { ok: true } },
+      async rename(args) { renames.push(args); return { ok: true } },
+    },
+  })
+  await harness.activate({
+    transport: 'sqlite',
+    instanceId: SELF,
+    allowCreate: true,
+    allowClaim: false,
+    pollMs: 60_000,
+    leaseTtlMs: 60_000,
+    lines: [{ label: 'manager', sessionId: 'sess-manager', role: '负责人' }],
+    createFrom: 'manager',
+  })
+  seeded(harness.dbPath)
+  return { harness, created, renames }
+}
+
+const call = (harness, name, args) => harness.tools.invoke(name, args, { agent: harness.agentFor('sess-manager') })
+
+const orphanEvents = (harness, line) => {
+  const store = new LineStore(harness.dbPath)
+  try {
+    return store.lineEvents({ agentId: AGENT, line }).filter((event) => event.action === 'restart_orphan')
+  } finally { store.close() }
+}
+
+test('C3-a 并发两个 restart：恰好 1 路成功、1 路被拒，且只创建 1 个会话', async () => {
+  const { harness, created } = await boot()
+  try {
+    const results = await Promise.allSettled([
+      call(harness, 'line_restart', { line: 'stale', reason: 'C3-a 并发 1' }),
+      call(harness, 'line_restart', { line: 'stale', reason: 'C3-a 并发 2' }),
+    ])
+    const fulfilled = results.filter((item) => item.status === 'fulfilled')
+    const rejected = results.filter((item) => item.status === 'rejected')
+    assert.equal(fulfilled.length, 1, '并发两路必须恰好 1 路成功（另一路不许也建会话）')
+    assert.equal(rejected.length, 1, '另一路必须显式被拒，不许静默成功')
+    assert.equal(rejected[0].reason.code, 'LINE_REBIND_BUSY', '被拒那路的错误码必须是 LINE_REBIND_BUSY')
+    assert.equal(created.length, 1, 'create 只允许调用 1 次；>1 说明预约没挡在 create 之前（孤儿窗口还在）')
+    assert.equal(fulfilled[0].value.action, 'restarted')
+    const orphans = orphanEvents(harness, 'stale')
+    assert.equal(orphans.length, 0, '成功路径不得留下 restart_orphan 事件')
+    const store = new LineStore(harness.dbPath)
+    const row = store.getLineRow(AGENT, 'stale')
+    assert.equal(row.session_id, NEW, '成功那路必须真的完成绑定')
+    store.close()
+  } finally { await harness.close() }
+})
+
+test('C3-a2 restart 窗口内的 line_rebind 必须被拒（守卫覆盖 rebind 路径，不只挡 restart 自己）', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const { harness } = await boot({ create: async () => { await gate; return { sessionId: NEW } } })
+  try {
+    const inFlight = call(harness, 'line_restart', { line: 'stale', reason: 'C3-a2 restart 在飞' })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await assert.rejects(
+      () => call(harness, 'line_rebind', { line: 'stale', sessionId: 'sess-manager' }),
+      (error) => error.code === 'LINE_REBIND_BUSY',
+      'restart 窗口内 rebind 同一线必须 LINE_REBIND_BUSY（否则两条切换路径会互相踩）',
+    )
+    release()
+    const res = await inFlight
+    assert.equal(res.action, 'restarted', '窗口结束后 restart 自己必须能正常完成（token 例外只给内部调用）')
+  } finally { await harness.close() }
+})
+
+test('C3-b 失败路径已建 Session 必须登记（restart_orphan + detail 里 sessionId/reasonCode/disposal）', async () => {
+  // create 返回一个不在本进程的 Session => restartLine 在建出会话之后失败（孤儿路径）
+  const { harness } = await boot({ create: async () => ({ sessionId: GHOST }) })
+  try {
+    await assert.rejects(
+      () => call(harness, 'line_restart', { line: 'stale', reason: 'C3-b 失败路径' }),
+      (error) => error.code === 'LINE_SESSION_NOT_FOUND',
+      '建出但不可用的 Session 必须让 restart 失败（不许当成功）',
+    )
+    const orphans = orphanEvents(harness, 'stale')
+    assert.equal(orphans.length, 1, '已建出的 Session 必须留下恰好 1 条 restart_orphan 事件（只断言「会话存在」不算）')
+    const detail = JSON.parse(orphans[0].detail)
+    assert.equal(detail.sessionId, GHOST, 'detail.sessionId 必须指向那个已建出的 Session')
+    assert.equal(detail.reasonCode, 'LINE_SESSION_NOT_FOUND', 'detail.reasonCode 必须可机读（归因，不是人读文案）')
+    assert.ok(['stamped', 'reclaim-failed'].includes(detail.disposal), 'disposal 必须是 stamped 或 reclaim-failed')
+    assert.equal(detail.disposal, 'stamped', 'rename 可用时必须成功打上【退役-孤儿】标')
+  } finally { await harness.close() }
+})
+
+test('C3-b2 rename 不可用时仍必须登记（disposal=reclaim-failed，回收失败也要计数可见）', async () => {
+  const { harness } = await boot({ create: async () => ({ sessionId: GHOST }) })
+  try {
+    harness.ctx.sessionController.rename = async () => { throw new Error('rename unavailable') }
+    await assert.rejects(() => call(harness, 'line_restart', { line: 'stale' }), (error) => error.code === 'LINE_SESSION_NOT_FOUND')
+    const orphans = orphanEvents(harness, 'stale')
+    assert.equal(orphans.length, 1, '打标失败也必须登记（否则「回收失败」不可见）')
+    assert.equal(JSON.parse(orphans[0].detail).disposal, 'reclaim-failed')
+  } finally { await harness.close() }
+})
+
+test('C3-c 预约在失败/抛错后必须释放（漏释放 = 该线永久 LINE_REBIND_BUSY）', async () => {
+  let calls = 0
+  const { harness } = await boot({
+    create: async () => {
+      calls += 1
+      if (calls === 1) throw Object.assign(new Error('create boom'), { code: 'CREATE_FAILED' })
+      return { sessionId: NEW }
+    },
+  })
+  try {
+    await assert.rejects(() => call(harness, 'line_restart', { line: 'stale', reason: 'C3-c 第一次失败' }),
+      (error) => error.code === 'CREATE_FAILED')
+    const res = await call(harness, 'line_restart', { line: 'stale', reason: 'C3-c 重试' })
+    assert.equal(res.action, 'restarted', '第一次失败后锁必须已释放；否则第二次会 LINE_REBIND_BUSY（永久锁死）')
+    assert.equal(calls, 2, '两次 restart 各创建 1 次；第一次抛错不得留下任何已建会话')
+  } finally { await harness.close() }
+})
