@@ -184,11 +184,19 @@ test('F1 数据端点慢（2s）但仍在预算内 -> 必须绿，且证明真�
 })
 
 test('F2 超预算 -> 必须红，且红在时序不红在内容（内容 FAIL 行=0）', { timeout: 300_000 }, () => {
-  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=5000'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
+  // lead 12:57 护栏④②：不许「5/5 全跳过还自称红得对」。--slow-only 只延迟 tasks 页依赖的端点，
+  // 造出「部分页超时 + 部分页就绪照判」：超时页跳过、就绪页必须照判（同一轮要有真判过的证据）。
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=5000', '--slow-only=/api/team-metrics'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
   assert.equal(status, 1, '超预算必须红（静默放过 = 把「没等到」藏起来）\n' + output.slice(-2000))
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '超预算的归因必须是 timing')
   assert.equal(failLineCount(output), 0, '红在时序时不得再有内容 FAIL 行（否则「慢」被读成「内容违约」）')
-  assert.match(output, /EMPTY_STATE_TIMING_SKIPPED: pages=5/, '5 个页面都必须因未就绪跳过内容判据')
+  const skipped = output.match(/EMPTY_STATE_TIMING_SKIPPED: pages=(\d+)/)
+  assert.ok(skipped, '超预算必须显式写出跳过页数（EMPTY_STATE_TIMING_SKIPPED: pages=n）')
+  const skippedPages = Number(skipped[1])
+  assert.ok(skippedPages >= 1 && skippedPages < 5, '跳过页数必须在 1..4：全部跳过 = 内容一条没判，不许自称红得对（pages=' + skippedPages + '）')
+  // 护栏④②结构断言：有页被跳过时，同一轮必须有页真的被内容判据判过（judged 与跳过页数不能是同一批）
+  const counts = parseCounts(output)
+  assert.ok(counts.judged > 0, '必须有页面真的被判过（judged>0），否则「跳过」就是遮羞布')
   assert.match(output, /EMPTY_STATE: FAIL-TIMING/, '汇总行必须能与内容 FAIL 区分（FAIL-TIMING）')
 })
 

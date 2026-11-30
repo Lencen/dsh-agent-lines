@@ -25,7 +25,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--print-check-count', '--drop-n <n>', '--file <path>', '--attrib-map'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--slow-only <substr>', '--print-check-count', '--drop-n <n>', '--file <path>', '--attrib-map'],
   description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -42,6 +42,7 @@ const argv = guardArgs({
     '--json': '输出机器可读汇总',
     '--inject': '故障注入：live503（E5 用，模拟 /api/live 读取失败）｜slow-data（C2 用，只延迟数据端点，页面自身仍快）',
     '--delay-ms': '--inject=slow-data 的延迟毫秒数（默认 1200）；只作用于 /api/live 等数据端点，不拖慢静态资源',
+    '--slow-only': '--inject=slow-data 的端点过滤子串（默认空=全部数据端点慢）；用于造「部分页跳过、部分页就绪」的场景',
     '--print-check-count': '跑完后额外打印一行 EMPTY_STATE_PRINT_CHECK_COUNT（供基线留痕/重定基线用）',
     '--drop-n': '--inject=drop-blocks 时删掉几个块容器（默认 3）；F5 用：部分渲染必须让内容判据咬住',
     '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）',
@@ -73,6 +74,8 @@ if (injectArg && !INJECTS.includes(injectArg)) { console.log('FAIL 未知注入�
 const delayMsRaw = Number(val('--delay-ms') || 1200)
 if (!Number.isFinite(delayMsRaw) || delayMsRaw < 0) { console.log('FAIL --delay-ms 必须是非负数：' + val('--delay-ms')); process.exit(3) }
 const delayMs = Math.round(delayMsRaw)
+// 只让「URL 含该子串」的数据端点变慢：用来造部分页就绪、部分页超时的场景（lead 12:57 护栏④②）。
+const slowOnly = String(val('--slow-only') || '')
 const printCheckCount = argv.includes('--print-check-count')
 const dropN = Math.max(1, Math.round(Number(val('--drop-n') || 3)))
 if (!Number.isFinite(dropN)) { console.log('FAIL --drop-n 必须是正整数'); process.exit(3) }
@@ -387,14 +390,16 @@ try {
       + 'window.__SLOW_DATA={seen:0,pending:0};'
       + 'window.fetch=function(input,init){'
       + 'var u=typeof input==="string"?input:(input&&input.url)||"";'
+      + 'var ONLY=' + JSON.stringify(slowOnly) + ';'
       + 'if(!DATA(u))return orig.call(window,input,init);'
+      + 'if(ONLY && String(u).indexOf(ONLY) < 0)return orig.call(window,input,init);'
       + 'window.__SLOW_DATA.seen++;window.__SLOW_DATA.pending++;'
       + 'return new Promise(function(res,rej){setTimeout(function(){'
       + 'orig.call(window,input,init).then(function(r){window.__SLOW_DATA.pending--;res(r)},function(e){window.__SLOW_DATA.pending--;rej(e)})'
       + '},DELAY)})};'
       + '})();'
     await send('Page.addScriptToEvaluateOnNewDocument', { source: slowScript })
-    console.log('INFO inject=slow-data delay-ms=' + delayMs + '（只延迟数据端点；静态资源不受影响）')
+    console.log('INFO inject=slow-data delay-ms=' + delayMs + (slowOnly ? ' slow-only=' + slowOnly : '') + '（只延迟数据端点；静态资源不受影响）')
   }
   // F4 夹具（--inject=unstable-collect）：每 200ms 翻转一个未采集块的可见性 -> COLLECT 每次取样都不同。
   // 用途：证明「非空且稳定」谓词真的在等稳定，而不是拿到第一帧就走。
@@ -437,7 +442,10 @@ try {
       // 而 C2-a 要证明的正是「慢但在预算内 -> 必须绿」。未注入时不额外等（保持 114 条基线口径不变）。
       if (injectArg === 'slow-data') {
         // 闸门判的是「数据端点请求都回来了」，不是「页面上没有未接入」——后者在 member/workitem 页永远为真（合法空态文案）。
-        const dataReadyExpr = '(function(){var s=window.__SLOW_DATA;var seen=s?s.seen:0;var pend=s?s.pending:0;var gap=!!(document.body&&document.body.getAttribute("data-gap-ready")==="1");return JSON.stringify({seen:seen,pending:pend,gap:gap,ok:gap&&seen>0&&pend===0})})()'
+        // slow-only 夹具下，页可能完全不碰被定向延迟的端点（seen=0 属正常），此时只要求 in-flight=0；
+        // 未定向（默认全量慢）时必须 seen>0，否则「数据端点根本没发」会被误判成就绪。
+        const needSeen = slowOnly ? 'false' : 'true'
+        const dataReadyExpr = '(function(){var s=window.__SLOW_DATA;var seen=s?s.seen:0;var pend=s?s.pending:0;var gap=!!(document.body&&document.body.getAttribute("data-gap-ready")==="1");var needSeen=' + needSeen + ';return JSON.stringify({seen:seen,pending:pend,gap:gap,ok:gap&&pend===0&&(!needSeen||seen>0)})})()'
         const dataReady = await waitForExpr(evaluate, dataReadyExpr, (x) => x && x.ok === true)
         if (!dataReady.ok) {
           // fail-closed：时序未就绪 -> 本页内容判据**不判**（把「没等到」判成「内容违约」是最坏的假红）；
@@ -735,9 +743,10 @@ try {
     }
   }
   // 载体唯一性：旧 demo/L1.5 提示必须用 .bd-demo-note（不得占 .bd-info-banner），全树至少 1 处
-  if (want('E3') && allNodes === 0 && timingSkipped.length > 0) {
+  if (want('E3') && timingSkipped.length > 0) {
     // 全部页面因时序未就绪被跳过时，「全树 ≥1 处」这类聚合断言没有取样对象：记 SKIP（红在时序，不红在内容）。
-    skip('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', '时序未就绪：全部页面跳过取样（timingSkipped=' + timingSkipped.length + '）')
+    // 部分页被跳过时，全树计数口径也不成立（demo-note 常出现在被跳过的那页）——同样记 SKIP，不造假红。
+    skip('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', '时序未就绪：' + timingSkipped.length + ' 页跳过取样，全树计数口径不成立（timingSkipped=' + timingSkipped.length + '）')
   } else if (want('E3')) check('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', demoNoteTotal > 0, 'demoNote=' + demoNoteTotal + '（bd-info-banner 仅 banner 槽 1 处/页）')
   if (want('E7')) check('E7.7 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
   // E7.6（v1.6 条文预置，不计入 judged）：短形可见文本必须同时含「标记词」与「D 编号」，形如 未采集 · D5；
