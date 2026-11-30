@@ -260,6 +260,22 @@ let preinstallCount = 0
 const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// Lead 04:07：慢 != 错。就绪等待必须是「谓词 + 明确预算」，超时按「数据未在预算内就绪（时序）」单独归因，
+// 不得再复用「写了未采集」这类内容违约文案（否则重跑就好，没人查）。
+const READY_BUDGET_MS = 15_000
+const READY_POLL_MS = 500
+const readinessTimeout = []
+async function waitForExpr(evaluateFn, expression, predicate, budgetMs = READY_BUDGET_MS) {
+  const started = Date.now()
+  let last = null
+  while (Date.now() - started <= budgetMs) {
+    try { last = JSON.parse(String(await evaluateFn(expression))) } catch { last = null }
+    if (last && predicate(last)) return { ok: true, value: last, waitedMs: Date.now() - started }
+    await sleep(READY_POLL_MS)
+  }
+  return { ok: false, value: last, waitedMs: Date.now() - started }
+}
+
 const COLLECT = [
   "(function () {",
   "  var out = []",
@@ -533,11 +549,17 @@ try {
       // 且 D 映射的 kind 必须等于文件里的 suffix —— 禁止代码内硬编码词表成为事实源
       const liveExpr = "(function(){var g=window.BD2Gap;if(!g)return JSON.stringify({ok:false});var kinds={};Object.keys(g.GAPS).forEach(function(k){kinds[k]=g.GAPS[k].kind});return JSON.stringify({ok:true,reasons:g.REASONS,kinds:kinds,state:(g.reasonsFileState&&g.reasonsFileState())||'?'})})()"
       let live = JSON.parse(String(await evaluate(liveExpr)))
-      if (live && live.ok && live.state !== 'loaded') { await sleep(500); live = JSON.parse(String(await evaluate(liveExpr))) }
+      // 就绪等待：谓词 = BD2Gap 词表 fileState 已 loaded（原实现只再等一次 500ms，把「慢」报成「内容违约」）
+      let vocabReady = { ok: true, waitedMs: 0 }
+      if (!(live && live.ok && live.state === 'loaded')) {
+        vocabReady = await waitForExpr(evaluate, liveExpr, (x) => x && x.ok === true && x.state === 'loaded')
+        live = vocabReady.value || live
+      }
+      if (!vocabReady.ok) readinessTimeout.push('E1.1c ' + p.page + ' 词表未在 ' + READY_BUDGET_MS + 'ms 预算内就绪')
       const fileKinds = {}; for (const k of Object.keys(REASON_MAP)) if (REASON_MAP[k] && REASON_MAP[k].suffix) fileKinds[k] = REASON_MAP[k].suffix
       const vocabOk = !!live.ok && live.state === 'loaded' && JSON.stringify(live.reasons) === JSON.stringify(REASONS) &&
         Object.keys(fileKinds).every((k) => !live.kinds || live.kinds[k] === fileKinds[k])
-      check('E1.1c ' + p.page + ' 页面词表读文件且与 reasons.json 一致', vocabOk, 'state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
+      check('E1.1c ' + p.page + (vocabReady.ok ? ' 页面词表读文件且与 reasons.json 一致' : 'R 数据未在预算内就绪（时序，不判词表内容）'), vocabOk, 'waitedMs=' + vocabReady.waitedMs + ' state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
       // 收集可见短形（.bd-unavailable）文本，供 v1.6 预置项 E7.6 汇总判定（不计入 judged）
       if (want('E7')) {
         const shortExpr = "(function(){var els=Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable'));var out=[];els.forEach(function(n){if(!n.getClientRects().length)return;var cs=getComputedStyle(n);if(cs.display==='none'||cs.visibility==='hidden')return;out.push({code:n.getAttribute('data-unavailable')||'',text:(n.textContent||'').replace(/\\s+/g,' ').trim()})});return JSON.stringify(out)})()"
@@ -563,6 +585,8 @@ try {
       // 且每页恰 1 个这样的元素；.bd-demo-note 必须存在于页面（旧 demo/L1.5 提示不得占用 .bd-info-banner）
       const carrierExpr = "(function(){var s=document.querySelectorAll('[data-gap-banner]');var ok=s.length===1&&s[0].classList.contains('bd-info-banner')&&s[0].classList.contains('bd-gap-banner');return JSON.stringify({n:s.length,cls:s.length?s[0].className:'',demo:document.querySelectorAll('.bd-demo-note').length,ok:!!ok})})()"
       let carrier = JSON.parse(String(await evaluate(carrierExpr)))
+      // 载体等待保持「再取一次」而不是长预算 waitFor：6 个页面里只有部分页面该有 .bd-demo-note，
+      // 「本页没有载体」是合法状态，「还没挂上」无法与它区分 —— 在这里加 15s 预算会把合法缺位报成时序红（D43 四类归因要求）。
       if (!carrier.demo) { await sleep(300); carrier = JSON.parse(String(await evaluate(carrierExpr))) }
       demoNoteTotal += carrier.demo
       // E3.0b（Lead 04:05 第 ⑤ 条）：归因只数可见节点，且按最近 data-block 祖先；仅靠 hidden 节点"凑到"的块必须为 0
@@ -592,9 +616,13 @@ try {
         // E6.2 落在具体计数元素上（容器内混排会掩盖单个值）：有源计数必须是数字，不得写成「未采集/该字段未接入」
         const COUNT_IDS = ['bd-tasks-kpi-total', 'bd-tasks-kpi-doing', 'bd-tasks-kpi-blocked', 'bd-tasks-kpi-done', 'bd-ov-lines-count', 'bd-tasks-summary']
         const cntExpr = "(function(ids){var out={};ids.forEach(function(id){var el=document.getElementById(id);if(el)out[id]=(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,24)});return JSON.stringify(out)})(" + JSON.stringify(COUNT_IDS) + ")"
+        // E6.2 就绪前置（Lead 04:07 第 2/3 步）：先等 BD2Gap 就绪且目标 KPI 不再是「未接入」，再判内容
+        const readyExpr = 'JSON.stringify({state:(window.BD2Gap&&window.BD2Gap.reasonsFileState)?window.BD2Gap.reasonsFileState():"missing",bad:(' + JSON.stringify(COUNT_IDS) + ').filter(function(id){var el=document.getElementById(id);if(!el)return false;var t=(el.textContent||"").replace(/\\s+/g," ").trim();return /未采集|未接入/.test(t)})})'
+        const e62Ready = await waitForExpr(evaluate, readyExpr, (x) => x && x.state === 'loaded' && (x.bad || []).length === 0)
+        if (!e62Ready.ok) readinessTimeout.push('E6.2 ' + p.page + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪')
         const cnt = JSON.parse(String(await evaluate(cntExpr)))
         const presentBad = Object.keys(cnt).filter((id) => !/\d/.test(cnt[id]) || /未采集|未接入/.test(cnt[id]))
-        check('E6.2 ' + p.page + ' 有源真 0 必须显示 0（不得写未采集）', presentBad.length === 0, '计数元素=' + Object.keys(cnt).length + ' bad=[' + presentBad.join(',') + ']' + (presentBad.length ? ' 首例=' + JSON.stringify(cnt[presentBad[0]]) : ''))
+        check('E6.2 ' + p.page + (e62Ready.ok ? ' 有源真 0 必须显示 0（不得写未采集）' : 'R 数据未在预算内就绪（时序，不判内容）'), e62Ready.ok && presentBad.length === 0, '计数元素=' + Object.keys(cnt).length + ' bad=[' + presentBad.join(',') + ']' + (presentBad.length ? ' 首例=' + JSON.stringify(cnt[presentBad[0]]) : ''))
       }
       check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
@@ -680,7 +708,9 @@ try {
   // judged = 实跑并给出结论的判据条数；skipped = 未接线（逐条写明批次）；两者相加 = 判据总数
   // 尾行三数分离：judged=已判条文（19 条口径）；preinstall=v1.6 预置（不计入 judged）；skipped=未接线/需注入
   console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
-  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips }))
+  // Lead 04:07：时序类未就绪单独一行汇总，与内容违约分开读（0 才代表这轮没有「等不到」）
+  console.log('EMPTY_STATE_READINESS: waited=' + readinessTimeout.length + '  ' + (readinessTimeout.length ? readinessTimeout.join(' ｜ ') : '（无未就绪项）'))
+  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout }))
   process.exitCode = failures.length ? 1 : 0
 } finally {
   try { if (ws) ws.close() } catch {}
