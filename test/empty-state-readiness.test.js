@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -102,6 +102,14 @@ function prepareTree() {
   const mutation = REVERSE_MUTATIONS[reverseMode]
   assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1|2|3|4）')
   assertExternalDiskMounted(EXT_BASE)
+  // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
+  try {
+    for (const name of readdirSync(EXT_BASE)) {
+      if (!name.startsWith('agent-lines-c2-reverse-')) continue
+      const stale = join(EXT_BASE, name)
+      if (Date.now() - statSync(stale).mtimeMs > 3600000) rmSync(stale, { recursive: true, force: true })
+    }
+  } catch { /* 目录不存在或并发删除：不阻断判据 */ }
   mkdirSync(EXT_BASE, { recursive: true })
   const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c2-reverse-'))
   tmpDirs.push(dir)
