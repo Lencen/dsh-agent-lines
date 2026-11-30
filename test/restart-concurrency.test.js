@@ -36,15 +36,19 @@ const tmpDirs = []
 
 // 每条反向只改一个文件里唯一的一处锚点
 // S10 挂载守卫（fail-closed）：副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
+const REQUIRED_MOUNT = '/media/xiaoqi/数据'
 function assertExternalDiskMounted(base) {
-  const mountPoints = readFileSync('/proc/mounts', 'utf8').split('\n')
-    .map((line) => line.split(' ')[1]).filter(Boolean)
-  // 取「最长的父挂载点」：base 必须落在某个挂载点之下，否则就是未挂载（不许回落系统盘）
-  const covered = mountPoints
-    .filter((mp) => base === mp || base.startsWith(mp.endsWith('/') ? mp : mp + '/'))
-    .sort((a, b) => b.length - a.length)[0]
-  if (!covered) {
-    console.error('FATAL 外置盘未挂载: ' + base + '（/proc/mounts 中无覆盖它的挂载点）')
+  // 反向副本只许落外置盘：未挂载时 mkdirSync 会静默落到系统盘（平台硬规则：未挂载即失败、禁止回落）
+  if (!String(base).startsWith(REQUIRED_MOUNT)) {
+    console.error('FATAL 副本基址不是外置盘: ' + base + '（要求前缀 ' + REQUIRED_MOUNT + '）')
+    process.exit(1)
+  }
+  // 例：/mnt/not-mounted 也会被判「挂载了」，所以必须排除根挂载点 '/' 再按目标挂载点精确比对
+  const points = readFileSync('/proc/mounts', 'utf8').split('\n')
+    .map((line) => line.split(' ')[1])
+    .filter((mp) => typeof mp === 'string' && mp.length > 0 && mp !== '/')
+  if (!points.includes(REQUIRED_MOUNT)) {
+    console.error('FATAL 外置盘未挂载: ' + REQUIRED_MOUNT + '（/proc/mounts 中无该挂载点）')
     console.error('       拒绝把副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
     process.exit(1)
   }

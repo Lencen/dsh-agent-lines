@@ -51,12 +51,27 @@ const REVERSE_MUTATIONS = {
     ].join(String.fromCharCode(10)),
   },
 }
-
 function tmpBase() {
   return process.env.DSH_PLUGIN_HARNESS_TMP || tmpdir()
 }
 
+// S10 挂载守卫（fail-closed）：DSH_PLUGIN_HARNESS_TMP 若指外置盘，未挂载时 mkdirSync 会静默落系统盘。
+const REQUIRED_MOUNT = '/media/xiaoqi/数据'
+function assertExternalDiskMounted(base) {
+  if (!String(base).startsWith('/media/')) return // 本地临时盘不涉及外置盘硬规则
+  // 例：/mnt/not-mounted 也会被判「挂载了」，所以排除根挂载点 '/' 后按目标挂载点精确比对
+  const points = readFileSync('/proc/mounts', 'utf8').split('\n')
+    .map((line) => line.split(' ')[1])
+    .filter((mp) => typeof mp === 'string' && mp.length > 0 && mp !== '/')
+  if (!points.includes(REQUIRED_MOUNT)) {
+    console.error('FATAL 外置盘未挂载: ' + REQUIRED_MOUNT + '（/proc/mounts 中无该挂载点）')
+    console.error('       拒绝把副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
+    process.exit(1)
+  }
+}
+
 function newDir() {
+  assertExternalDiskMounted(tmpBase())
   const dir = mkdtempSync(join(tmpBase(), 'dsh-move-workspace-'))
   tmpDirs.push(dir)
   return dir
