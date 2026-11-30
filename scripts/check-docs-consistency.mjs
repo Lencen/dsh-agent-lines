@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { guardArgs } from './lib/args-guard.mjs'
+import { checkC19 } from './lib/docs-time-fields.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // 参数 fail-closed 守卫必须早于任何读文件/检查（0.14.2 C7.1/C7.2）
@@ -558,21 +559,9 @@ const PAIRS = [
 }
 
 
-// ---------- C19 时间字段口径（P3-D / W12-doc）：last_seen = step 边界 vs lastActivityAt = 消息层 ----------
+// ---------- C19 时间字段口径（P3-D / W12-doc） ----------
 {
-  const zhDoc = readFileSync(resolve(ROOT, 'docs/PROTOCOL.md'), 'utf8')
-  const enDoc = readFileSync(resolve(ROOT, 'docs/PROTOCOL.en.md'), 'utf8')
-  const agentsDoc = readFileSync(resolve(ROOT, 'AGENTS.md'), 'utf8')
-  const need = [
-    ['docs/PROTOCOL.md 节标题', zhDoc.includes('## 时间字段口径（0.14.4+，P3-D）')],
-    ['docs/PROTOCOL.md last_seen=step 边界', zhDoc.includes('`lines.last_seen`（库字段）= **step 边界**')],
-    ['docs/PROTOCOL.md lastActivityAt 不代表进程活着', zhDoc.includes('不代表进程此刻活着')],
-    ['docs/PROTOCOL.md 无 turn 时长字段句', zhDoc.includes('不提供**「当前 turn 已持续多久」字段')],
-    ['docs/PROTOCOL.en.md 节标题', enDoc.includes('## Time field semantics (0.14.4+, P3-D)')],
-    ['docs/PROTOCOL.en.md 不代表进程活着', enDoc.includes('mean the process is alive right now')],
-    ['AGENTS.md 交叉引用节名', agentsDoc.includes('时间字段口径（0.14.4+，P3-D）')],
-  ]
-  const missing = need.filter((pair) => pair[1] !== true).map((pair) => pair[0])
+  const missing = checkC19({ zhDoc: read('docs/PROTOCOL.md'), enDoc: read('docs/PROTOCOL.en.md'), agentsDoc: read('AGENTS.md') })
   if (missing.length === 0) ok('C19 时间字段口径（last_seen = step 边界 vs lastActivityAt = 消息层）')
   else fail('C19 时间字段口径', 'missing: ' + missing.join(', '))
 }
