@@ -53,6 +53,7 @@ const REVERSE_MUTATIONS = {
       '        // 反向 R-l3-2：取样前就绪闸门被人为删除',
     ].join('\n'),
   },
+  4: {"name":"R-l3-4 COLLECT 稳定谓词退回「非空即返回」","file":"scripts/check-empty-state.mjs","from":"      // F4（维6）：COLLECT 必须「非空**且稳定**」才返回 —— 连续两次取样序列化相等。\n      // 旧实现「非空即返回」会把半截节点交给内容判据（37 个节点按 37 个跑），缺块不可见。\n      // 不稳定时继续等到稳定预算用完；仍不稳定 -> 返回 unstable 标记，由页循环记红（不得返回半截 nodes）。\n      let nodes = JSON.parse(String(await evaluate(COLLECT)))\n      let prevSig = JSON.stringify(nodes)\n      const rendersSeen = [nodes.length]\n      const st0 = Date.now()\n      const STABLE_BUDGET_MS = 4000\n      while (Date.now() - st0 <= STABLE_BUDGET_MS) {\n        if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break\n        await sleep(250)\n        nodes = JSON.parse(String(await evaluate(COLLECT)))\n        prevSig = JSON.stringify(nodes)\n        rendersSeen.push(nodes.length)\n      }\n      const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]\n      if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }\n      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }","to":"      // 反向 R-l3-4：稳定谓词被退回「非空即返回」（半截节点直接交给内容判据）\n      const nodes = JSON.parse(String(await evaluate(COLLECT)))\n      if (nodes.length > 0) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }"},
   3: {
     name: 'R-l3-3 超预算静默放过（不记时序、不跳过内容）',
     file: 'scripts/check-empty-state.mjs',
@@ -162,4 +163,24 @@ test('F3 无注入 -> 与现状等价（counts 三条并列断言，基线来自
   assert.equal(failLineCount(output), 0, '绿轮不得出现任何 FAIL 行')
   assert.match(output, /EMPTY_STATE_READINESS: waited=0/)
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/)
+})
+test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据），且 red 因写明 renders/nodes', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=unstable-collect'])
+  assert.equal(status, 1, '不稳定必须红（非空即返回 = 假绿）\n' + output.slice(-2000))
+  assert.match(output, /FAIL COLLECT .* 未稳定（renders=\d+, nodes=\d+\/\d+）/, '判定行必须写清 renders 与 nodes 序列，不能只说「未稳定」')
+  const collectFails = (output.match(/^FAIL COLLECT .* 未稳定/gm) || []).length
+  assert.equal(collectFails, 5, '5 个页面都必须报「未稳定」，不能只报一次就放过')
+  const counts = parseCounts(output)
+  assert.doesNotMatch(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '不稳定是取样问题，不是时序未就绪（CAUSE 不得写 timing 蒙过去）')
+  assert.doesNotMatch(output, /EMPTY_STATE: PASS/, '不稳定轮不得出现 PASS 汇总行')
+})
+
+test('F5 部分渲染（删 3 个块容器）-> 内容判据必须咬住（按 C2-d 分母报缺块）', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=drop-blocks', '--drop-n=3'])
+  assert.equal(status, 1, '少 3 个块必须红（nodes.length>0 不等于采全）\n' + output.slice(-2000))
+  assert.match(output, /FAIL E3\.0 .* 块容器 data-block 全覆盖.*缺属性=\[/, '必须按块清单报「缺属性」，不能只看节点数>0')
+  assert.match(output, /FAIL E3\.3 .* 块数与实际渲染一致/, '块数与渲染一致性必须咬住')
+  const counts = parseCounts(output)
+  assert.equal(counts.judged, BASELINE.judged, '夹具删节点不该让判据条数变化（少判=假绿）')
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=content/, '这是内容违约，归因必须是 content（不是 timing）')
 })

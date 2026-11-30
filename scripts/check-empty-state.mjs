@@ -25,7 +25,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--print-check-count', '--file <path>', '--attrib-map'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--print-check-count', '--drop-n <n>', '--file <path>', '--attrib-map'],
   description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -43,6 +43,7 @@ const argv = guardArgs({
     '--inject': '故障注入：live503（E5 用，模拟 /api/live 读取失败）｜slow-data（C2 用，只延迟数据端点，页面自身仍快）',
     '--delay-ms': '--inject=slow-data 的延迟毫秒数（默认 1200）；只作用于 /api/live 等数据端点，不拖慢静态资源',
     '--print-check-count': '跑完后额外打印一行 EMPTY_STATE_PRINT_CHECK_COUNT（供基线留痕/重定基线用）',
+    '--drop-n': '--inject=drop-blocks 时删掉几个块容器（默认 3）；F5 用：部分渲染必须让内容判据咬住',
     '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）',
     '--attrib-map': '打印每页 .bd-unavailable 节点的最近 data-block 祖先与可见性（交叉验证用，不参与判定）'
   }
@@ -67,12 +68,14 @@ const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) :
 const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
 const viewport = Number(val('--viewport') || 1440)
 const injectArg = String(val('--inject') || '')
-const INJECTS = ['live503', 'slow-data']
+const INJECTS = ['live503', 'slow-data', 'unstable-collect', 'drop-blocks']
 if (injectArg && !INJECTS.includes(injectArg)) { console.log('FAIL 未知注入名：' + injectArg + '（只支持 ' + INJECTS.join(' / ') + '）'); process.exit(3) }
 const delayMsRaw = Number(val('--delay-ms') || 1200)
 if (!Number.isFinite(delayMsRaw) || delayMsRaw < 0) { console.log('FAIL --delay-ms 必须是非负数：' + val('--delay-ms')); process.exit(3) }
 const delayMs = Math.round(delayMsRaw)
 const printCheckCount = argv.includes('--print-check-count')
+const dropN = Math.max(1, Math.round(Number(val('--drop-n') || 3)))
+if (!Number.isFinite(dropN)) { console.log('FAIL --drop-n 必须是正整数'); process.exit(3) }
 const fileArg = val('--file')
 if (fileArg) {
   const absFile = resolve(fileArg)
@@ -390,6 +393,21 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', { source: slowScript })
     console.log('INFO inject=slow-data delay-ms=' + delayMs + '（只延迟数据端点；静态资源不受影响）')
   }
+  // F4 夹具（--inject=unstable-collect）：每 200ms 翻转一个未采集块的可见性 -> COLLECT 每次取样都不同。
+  // 用途：证明「非空且稳定」谓词真的在等稳定，而不是拿到第一帧就走。
+  if (injectArg === 'unstable-collect') {
+    // 每 200ms 克隆一个未采集节点塞进 DOM：节点数持续增长 -> 取样签名永远在变（才是真的「不稳定」）
+    const flap = '(function(){function boot(){setInterval(function(){var h=document.querySelectorAll(".bd-unavailable");if(!h.length)return;var n=h[0];var c=n.cloneNode(true);(n.parentNode||document.body).appendChild(c)},200)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: flap })
+    console.log('INFO inject=unstable-collect（每 200ms 翻转一个块 -> 取样永远不稳定）')
+  }
+  // F5 夹具（--inject=drop-blocks --drop-n=N）：渲染完成后删掉末尾 N 个块容器。
+  // 用途：证明内容判据靠 C2-d 分母（块清单）咬住「少一块」，不会因为 nodes.length>0 就当采到。
+  if (injectArg === 'drop-blocks') {
+    const drop = '(function(){var N=' + dropN + ';function boot(){setTimeout(function(){var all=Array.prototype.slice.call(document.querySelectorAll("[data-block]"));all.slice(-N).forEach(function(el){el.remove()})},1200)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: drop })
+    console.log('INFO inject=drop-blocks drop-n=' + dropN + '（删末尾 N 个块容器；内容判据必须因此咬红）')
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: 1000, deviceScaleFactor: 1, mobile: viewport <= 480 })
   if (useTouch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   const evaluate = async (expression) => {
@@ -451,8 +469,24 @@ try {
       }
       if (at05 < 0) at05 = last
       if (at20 < 0) at20 = last
-      const nodes = JSON.parse(String(await evaluate(COLLECT)))
-      if (nodes.length) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }
+      // F4（维6）：COLLECT 必须「非空**且稳定**」才返回 —— 连续两次取样序列化相等。
+      // 旧实现「非空即返回」会把半截节点交给内容判据（37 个节点按 37 个跑），缺块不可见。
+      // 不稳定时继续等到稳定预算用完；仍不稳定 -> 返回 unstable 标记，由页循环记红（不得返回半截 nodes）。
+      let nodes = JSON.parse(String(await evaluate(COLLECT)))
+      let prevSig = JSON.stringify(nodes)
+      const rendersSeen = [nodes.length]
+      const st0 = Date.now()
+      const STABLE_BUDGET_MS = 4000
+      while (Date.now() - st0 <= STABLE_BUDGET_MS) {
+        if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break
+        await sleep(250)
+        nodes = JSON.parse(String(await evaluate(COLLECT)))
+        prevSig = JSON.stringify(nodes)
+        rendersSeen.push(nodes.length)
+      }
+      const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]
+      if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }
+      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }
     }
     return { nodes: [], early: 0, settled: 0, elapsedMs: 0 }
   }
@@ -494,6 +528,13 @@ try {
   let demoNoteTotal = 0
   for (const p of pages) {
     const pageSample = await openPage(p.path)
+    // F4：取样不稳定时不返回半截节点，这里记红（红因写清楚：renders/nodes 序列），不落进内容判据。
+    if (pageSample.unstable) {
+      const seen = (pageSample.nodesSeen || []).join('/')
+      console.log('FAIL COLLECT ' + p.page + ' 未稳定（renders=' + (pageSample.nodesSeen || []).length + ', nodes=' + seen + '）—— 不稳定不得返回半截节点')
+      failures.push('COLLECT ' + p.page + ' 未稳定')
+      continue
+    }
     const nodes = pageSample.nodes
     allNodes += nodes.length
     if (!nodes.length) {
