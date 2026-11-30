@@ -36,6 +36,7 @@ const LINES = [
 const REVERSE_MUTATIONS = {
   2: {
     name: 'R-2 line_move_workspace 吞掉 attach 失败（不再抛 WORKSPACE_ATTACH_FAILED）',
+    expect: 'W9 失败可见性：吞掉 attach 失败后，失败可见性判据必须红（至少 1 条断言失败）',
     from: [
       '    } catch (error) {',
       "      throw new LineError('WORKSPACE_ATTACH_FAILED', \`Cannot attach \${row.session_id} to \${target.path}: \${error?.message ?? String(error)}\`, {",
@@ -58,7 +59,9 @@ function tmpBase() {
 // S10 挂载守卫（fail-closed）：DSH_PLUGIN_HARNESS_TMP 若指外置盘，未挂载时 mkdirSync 会静默落系统盘。
 const REQUIRED_MOUNT = '/media/xiaoqi/数据'
 function assertExternalDiskMounted(base) {
-  if (!String(base).startsWith('/media/')) return // 本地临时盘不涉及外置盘硬规则
+  // 非 /media 基址不覆盖：本件默认基址是本地 tmp（DB 不允许落 FUSE），只守「基址指 /media 而未挂载」这一种。
+  // （QA 14:51 指出：把「所有入参都必须 exit(1)」当标准是误判；守的是调用点的非法基址，不是全部路径。）
+  if (!String(base).startsWith('/media/')) return
   // 例：/mnt/not-mounted 也会被判「挂载了」，所以排除根挂载点 '/' 后按目标挂载点精确比对
   const points = readFileSync('/proc/mounts', 'utf8').split('\n')
     .map((line) => line.split(' ')[1])
@@ -270,6 +273,10 @@ if (reverseMode === '') {
       timeout: 120_000,
       env: { ...baseEnv, DSH_MIGRATION_REVERSE: '2' },
     })
+    // S11：被信号杀（result.status === null）既不是红也不是绿 —— 显式判「不可判」，不得当成反向证据
+    if (result.status === null) {
+      throw new Error('[不可判] 反向子进程被信号 ' + (result.signal || 'null') + ' 终止（timeout=120000ms），本轮结论不可用')
+    }
     const output = String(result.stdout ?? '') + String(result.stderr ?? '')
     assert.notEqual(result.status, 0, REVERSE_MUTATIONS[2].name + ' 竟然全绿 —— 判据对它不敏感，作废重写 ' + output)
     assert.match(output, /# fail [1-9]/, REVERSE_MUTATIONS[2].name + ' 应至少有一条断言失败 ' + output)
