@@ -25,7 +25,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--file <path>', '--attrib-map'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--print-check-count', '--file <path>', '--attrib-map'],
   description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -40,7 +40,9 @@ const argv = guardArgs({
     '--viewport': '视口宽度，默认 1440（触屏用 390）',
     '--touch': '启用 touch 模拟',
     '--json': '输出机器可读汇总',
-    '--inject': '故障注入：live503（只给 E5 用，模拟 /api/live 读取失败）',
+    '--inject': '故障注入：live503（E5 用，模拟 /api/live 读取失败）｜slow-data（C2 用，只延迟数据端点，页面自身仍快）',
+    '--delay-ms': '--inject=slow-data 的延迟毫秒数（默认 1200）；只作用于 /api/live 等数据端点，不拖慢静态资源',
+    '--print-check-count': '跑完后额外打印一行 EMPTY_STATE_PRINT_CHECK_COUNT（供基线留痕/重定基线用）',
     '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）',
     '--attrib-map': '打印每页 .bd-unavailable 节点的最近 data-block 祖先与可见性（交叉验证用，不参与判定）'
   }
@@ -65,7 +67,12 @@ const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) :
 const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
 const viewport = Number(val('--viewport') || 1440)
 const injectArg = String(val('--inject') || '')
-if (injectArg && injectArg !== 'live503') { console.log('FAIL 未知注入名：' + injectArg + '（只支持 live503）'); process.exit(3) }
+const INJECTS = ['live503', 'slow-data']
+if (injectArg && !INJECTS.includes(injectArg)) { console.log('FAIL 未知注入名：' + injectArg + '（只支持 ' + INJECTS.join(' / ') + '）'); process.exit(3) }
+const delayMsRaw = Number(val('--delay-ms') || 1200)
+if (!Number.isFinite(delayMsRaw) || delayMsRaw < 0) { console.log('FAIL --delay-ms 必须是非负数：' + val('--delay-ms')); process.exit(3) }
+const delayMs = Math.round(delayMsRaw)
+const printCheckCount = argv.includes('--print-check-count')
 const fileArg = val('--file')
 if (fileArg) {
   const absFile = resolve(fileArg)
@@ -262,18 +269,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // Lead 04:07：慢 != 错。就绪等待必须是「谓词 + 明确预算」，超时按「数据未在预算内就绪（时序）」单独归因，
 // 不得再复用「写了未采集」这类内容违约文案（否则重跑就好，没人查）。
-const READY_BUDGET_MS = 15_000
+// 预算可被判据侧覆盖（C2-b 用 DSH_EMPTY_STATE_READY_BUDGET_MS=1200 造「超预算」）；产品默认仍是 15s。
+const READY_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_READY_BUDGET_MS || 15_000)
 const READY_POLL_MS = 500
 const readinessTimeout = []
+// 真的等过没有：waited 语义是「未就绪项数」，不能拿来证明「等过」；
+// 这里单独记 calls/polls（polls = 首轮之外实际轮询次数），C2-a 断言 polls>=1。
+const readyStats = { calls: 0, polls: 0, maxWaitMs: 0 }
 async function waitForExpr(evaluateFn, expression, predicate, budgetMs = READY_BUDGET_MS) {
   const started = Date.now()
   let last = null
+  readyStats.calls += 1
+  let round = 0
   while (Date.now() - started <= budgetMs) {
+    if (round > 0) readyStats.polls += 1
+    round += 1
     try { last = JSON.parse(String(await evaluateFn(expression))) } catch { last = null }
-    if (last && predicate(last)) return { ok: true, value: last, waitedMs: Date.now() - started }
+    if (last && predicate(last)) {
+      const waitedMs = Date.now() - started
+      if (waitedMs > readyStats.maxWaitMs) readyStats.maxWaitMs = waitedMs
+      return { ok: true, value: last, waitedMs }
+    }
     await sleep(READY_POLL_MS)
   }
-  return { ok: false, value: last, waitedMs: Date.now() - started }
+  const waitedMs = Date.now() - started
+  if (waitedMs > readyStats.maxWaitMs) readyStats.maxWaitMs = waitedMs
+  return { ok: false, value: last, waitedMs }
 }
 
 const COLLECT = [
@@ -348,6 +369,25 @@ try {
   const send = (method, params = {}) => new Promise((res2) => { const id = ++nextId; pending.set(id, res2); ws.send(JSON.stringify({ id, method, params })) })
   await send('Page.enable')
   await send('Runtime.enable')
+  // C2（--inject=slow-data）：只延迟**数据端点**，静态资源照常 —— 这样「页面已能渲染、数据还没到」
+  // 的窗口才可测（全局延迟会让整页加载一起变慢，waited 仍是 0，测不到就绪等待）。
+  // 用 Page.addScriptToEvaluateOnNewDocument 注入 fetch 包装：不改产品代码，夹具留在判据侧。
+  if (injectArg === 'slow-data') {
+    const slowScript = '(function(){'
+      + 'var DELAY=' + delayMs + ';var orig=window.fetch;'
+      + 'var DATA=function(u){return /\\/api\\/(live|team-board|team-metrics|work-items|members|board-config)(\\?|$)/.test(String(u||""))};'
+      + 'window.__SLOW_DATA={seen:0,pending:0};'
+      + 'window.fetch=function(input,init){'
+      + 'var u=typeof input==="string"?input:(input&&input.url)||"";'
+      + 'if(!DATA(u))return orig.call(window,input,init);'
+      + 'window.__SLOW_DATA.seen++;window.__SLOW_DATA.pending++;'
+      + 'return new Promise(function(res,rej){setTimeout(function(){'
+      + 'orig.call(window,input,init).then(function(r){window.__SLOW_DATA.pending--;res(r)},function(e){window.__SLOW_DATA.pending--;rej(e)})'
+      + '},DELAY)})};'
+      + '})();'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: slowScript })
+    console.log('INFO inject=slow-data delay-ms=' + delayMs + '（只延迟数据端点；静态资源不受影响）')
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: 1000, deviceScaleFactor: 1, mobile: viewport <= 480 })
   if (useTouch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   const evaluate = async (expression) => {
@@ -369,6 +409,15 @@ try {
       // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
       // 改为 readyState=complete + body 有子节点 + 页面锚点存在；缺口节点另由 0 节点重试（__retry）处理
       await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view") && document.body.getAttribute("data-gap-ready") === "1"', 120, 250)
+      // C2（--inject=slow-data）：数据端点被人为延迟时，页面「能渲染」但「数据还没到」。
+      // 取样前先等数据落地（data-gap-ready=1 且可见块内无「未接入」），否则 2s 定论会把「慢」判成「内容违约」，
+      // 而 C2-a 要证明的正是「慢但在预算内 -> 必须绿」。未注入时不额外等（保持 114 条基线口径不变）。
+      if (injectArg === 'slow-data') {
+        // 闸门判的是「数据端点请求都回来了」，不是「页面上没有未接入」——后者在 member/workitem 页永远为真（合法空态文案）。
+        const dataReadyExpr = '(function(){var s=window.__SLOW_DATA;var seen=s?s.seen:0;var pend=s?s.pending:0;var gap=!!(document.body&&document.body.getAttribute("data-gap-ready")==="1");return JSON.stringify({seen:seen,pending:pend,gap:gap,ok:gap&&seen>0&&pend===0})})()'
+        const dataReady = await waitForExpr(evaluate, dataReadyExpr, (x) => x && x.ok === true)
+        if (!dataReady.ok) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')
+      }
       // 取样窗口（QA 2026-11-26 05:26 定责）：overview 在 ~440ms 还是 0，~690ms 才涨到 9（其它视图的隐藏节点后进 DOM）。
       // 旧判据「连续两帧相同」最早 250~500ms 就 break，只验到当前视图那 5 个 -> 覆盖 5/9。
       // 新判据：连续 3 帧相同 **且** 已过 >=1200ms 才定论；同时记 early（首个样本）与 settled（定论样本），
@@ -710,6 +759,17 @@ try {
   console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
   // Lead 04:07：时序类未就绪单独一行汇总，与内容违约分开读（0 才代表这轮没有「等不到」）
   console.log('EMPTY_STATE_READINESS: waited=' + readinessTimeout.length + '  ' + (readinessTimeout.length ? readinessTimeout.join(' ｜ ') : '（无未就绪项）'))
+  console.log('EMPTY_STATE_READY_WAIT: calls=' + readyStats.calls + ' polls=' + readyStats.polls + ' maxWaitMs=' + readyStats.maxWaitMs + '（polls>=1 才证明这次真的等过，不是本来就快）')
+  // 显式分项：8 条 selftest PASS 与正式判据 PASS 打在同一串、只靠前缀区分 = 隐藏变量；
+  // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
+  const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
+  console.log('EMPTY_STATE_COUNTS: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases)
+  // 归因（结构化，不靠人读 detail 猜）：timing=有时序未就绪；words=词表/标签类；content=内容违约；none=无红。
+  const cause = readinessTimeout.length > 0 ? 'timing'
+    : failures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
+      : failures.length > 0 ? 'content' : 'none'
+  console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
+  if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
   if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout }))
   process.exitCode = failures.length ? 1 : 0
 } finally {

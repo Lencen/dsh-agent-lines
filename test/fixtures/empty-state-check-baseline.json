@@ -1,0 +1,9 @@
+{
+  "judged": 114,
+  "preinstall": 1,
+  "skipped": 2,
+  "selftest": 8,
+  "total": 117,
+  "note": "由 node scripts/check-empty-state.mjs --print-check-count 在解冻后首跑生成；判定条数改动必须同时更新本件（改要留痕）",
+  "recordedAt": "2026-11-30T12:36"
+}
