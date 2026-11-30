@@ -25,11 +25,14 @@ const tmpDirs = []
 
 // S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
 function assertExternalDiskMounted(base) {
-  const mounts = readFileSync('/proc/mounts', 'utf8')
-  const probe = base.startsWith('/media/') ? '/media/xiaoqi/数据' : base
-  const mounted = mounts.split('\n').some((line) => line.split(' ')[1] === probe)
-  if (!mounted) {
-    console.error('FATAL 外置盘未挂载: ' + probe + '（/proc/mounts 中无此挂载点）')
+  const mountPoints = readFileSync('/proc/mounts', 'utf8').split('\n')
+    .map((line) => line.split(' ')[1]).filter(Boolean)
+  // 取「最长的父挂载点」：base 必须落在某个挂载点之下，否则就是未挂载（不许回落系统盘）
+  const covered = mountPoints
+    .filter((mp) => base === mp || base.startsWith(mp.endsWith('/') ? mp : mp + '/'))
+    .sort((a, b) => b.length - a.length)[0]
+  if (!covered) {
+    console.error('FATAL 外置盘未挂载: ' + base + '（/proc/mounts 中无覆盖它的挂载点）')
     console.error('       拒绝把整树副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
     process.exit(1)
   }
