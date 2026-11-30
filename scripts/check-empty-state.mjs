@@ -273,6 +273,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const READY_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_READY_BUDGET_MS || 15_000)
 const READY_POLL_MS = 500
 const readinessTimeout = []
+// 因「时序未就绪」而整页跳过内容判据的页面（fail-closed 留痕，便于断言「红在时序不红在内容」）
+const timingSkipped = []
 // 真的等过没有：waited 语义是「未就绪项数」，不能拿来证明「等过」；
 // 这里单独记 calls/polls（polls = 首轮之外实际轮询次数），C2-a 断言 polls>=1。
 const readyStats = { calls: 0, polls: 0, maxWaitMs: 0 }
@@ -416,7 +418,13 @@ try {
         // 闸门判的是「数据端点请求都回来了」，不是「页面上没有未接入」——后者在 member/workitem 页永远为真（合法空态文案）。
         const dataReadyExpr = '(function(){var s=window.__SLOW_DATA;var seen=s?s.seen:0;var pend=s?s.pending:0;var gap=!!(document.body&&document.body.getAttribute("data-gap-ready")==="1");return JSON.stringify({seen:seen,pending:pend,gap:gap,ok:gap&&seen>0&&pend===0})})()'
         const dataReady = await waitForExpr(evaluate, dataReadyExpr, (x) => x && x.ok === true)
-        if (!dataReady.ok) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')
+        if (!dataReady.ok) {
+          // fail-closed：时序未就绪 -> 本页内容判据**不判**（把「没等到」判成「内容违约」是最坏的假红）；
+          // 但必须让整轮红（rc=1），否则「超预算」会被静默放过 —— 红在时序，不红在内容。
+          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')
+          if (!timingSkipped.includes(path)) timingSkipped.push(path)
+          continue
+        }
       }
       // 取样窗口（QA 2026-11-26 05:26 定责）：overview 在 ~440ms 还是 0，~690ms 才涨到 9（其它视图的隐藏节点后进 DOM）。
       // 旧判据「连续两帧相同」最早 250~500ms 就 break，只验到当前视图那 5 个 -> 覆盖 5/9。
@@ -677,7 +685,10 @@ try {
     }
   }
   // 载体唯一性：旧 demo/L1.5 提示必须用 .bd-demo-note（不得占 .bd-info-banner），全树至少 1 处
-  if (want('E3')) check('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', demoNoteTotal > 0, 'demoNote=' + demoNoteTotal + '（bd-info-banner 仅 banner 槽 1 处/页）')
+  if (want('E3') && allNodes === 0 && timingSkipped.length > 0) {
+    // 全部页面因时序未就绪被跳过时，「全树 ≥1 处」这类聚合断言没有取样对象：记 SKIP（红在时序，不红在内容）。
+    skip('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', '时序未就绪：全部页面跳过取样（timingSkipped=' + timingSkipped.length + '）')
+  } else if (want('E3')) check('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', demoNoteTotal > 0, 'demoNote=' + demoNoteTotal + '（bd-info-banner 仅 banner 槽 1 处/页）')
   if (want('E7')) check('E7.7 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
   // E7.6（v1.6 条文预置，不计入 judged）：短形可见文本必须同时含「标记词」与「D 编号」，形如 未采集 · D5；
   // 只写「未」或只写「D5」都算信息不足（QA 03:49 变异实测：charAt(0) 能让 E7.4 全绿）
@@ -698,7 +709,12 @@ try {
       const note = sp.items.length === 0 ? '(无可见短形)' : JSON.stringify(firstSample)
       console.log('  E7.6 预置 ' + sp.page + ' short=' + note + ' mark=' + MARKERS.some((w) => firstSample.indexOf(w) >= 0) + ' dnum=' + /D(?:[1-9]|1[01])(?!\d)/.test(firstSample) + ' inline=' + cp + 'cp')
     }
+    if (allNodes === 0 && timingSkipped.length > 0) {
+      // 同上：没有取样对象时不判「短形」，记 SKIP（预置项也照此，避免把「没等到」算成「内容违约」）。
+      skip('E7.6 短形必须同时含标记词与 D 编号（v1.6 预置，不计入 judged）', '时序未就绪：全部页面跳过取样（timingSkipped=' + timingSkipped.length + '）')
+    } else {
     checkPre('E7.6 短形必须同时含标记词与 D 编号（v1.6 预置，不计入 judged）', badShort === 0 && allCount > 0, '可见短形=' + allCount + ' bad=' + badShort + (badSamples.length ? ' 例=[' + badSamples.join(' | ') + ']' : ''))
+    }
   }
 
   const e11RedFinal = failures.filter((x) => String(x).startsWith('E1.1')).length
@@ -756,10 +772,15 @@ try {
   console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
   // judged = 实跑并给出结论的判据条数；skipped = 未接线（逐条写明批次）；两者相加 = 判据总数
   // 尾行三数分离：judged=已判条文（19 条口径）；preinstall=v1.6 预置（不计入 judged）；skipped=未接线/需注入
-  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
+  // 三种结局必须可区分：内容违约 / 只有时序违约（fail-closed，不判内容）/ 全绿。
+  // 时序违约单独写成 FAIL-TIMING：仍是 rc=1，但读的人不会把它当内容违约。
+  const summaryLabel = failures.length > 0 ? 'FAIL (' + failures.length + '/' + checks + ')'
+    : readinessTimeout.length > 0 ? 'FAIL-TIMING (' + checks + ' checks)' : 'PASS (' + checks + ' checks)'
+  console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
   // Lead 04:07：时序类未就绪单独一行汇总，与内容违约分开读（0 才代表这轮没有「等不到」）
   console.log('EMPTY_STATE_READINESS: waited=' + readinessTimeout.length + '  ' + (readinessTimeout.length ? readinessTimeout.join(' ｜ ') : '（无未就绪项）'))
   console.log('EMPTY_STATE_READY_WAIT: calls=' + readyStats.calls + ' polls=' + readyStats.polls + ' maxWaitMs=' + readyStats.maxWaitMs + '（polls>=1 才证明这次真的等过，不是本来就快）')
+  if (timingSkipped.length > 0) console.log('EMPTY_STATE_TIMING_SKIPPED: pages=' + timingSkipped.length + '  ' + timingSkipped.join(' ｜ ') + '（这些页面因未就绪不判内容：红在时序，不红在内容）')
   // 显式分项：8 条 selftest PASS 与正式判据 PASS 打在同一串、只靠前缀区分 = 隐藏变量；
   // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
   const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
@@ -771,7 +792,8 @@ try {
   console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
   if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
   if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout }))
-  process.exitCode = failures.length ? 1 : 0
+  // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
+  process.exitCode = (failures.length > 0 || readinessTimeout.length > 0) ? 1 : 0
 } finally {
   try { if (ws) ws.close() } catch {}
   try { chromeProc.kill() } catch {}

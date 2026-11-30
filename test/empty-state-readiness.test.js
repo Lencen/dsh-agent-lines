@@ -1,37 +1,120 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
 // ============================================================================
 // C2（P3-C / 维7 等待谓词、维6 取样入口）判据：
-//   F1 数据端点慢但仍在预算内 -> 必须绿（且证明「真的等过」，不是本来就快）
+//   F1 数据端点慢但仍在预算内 -> 必须绿，且证明「真的等过」（polls>=1）
+//   F2 超预算 -> 必须红，且红在时序不红在内容（fail-closed：未就绪页面不判内容）
 //   F3 无注入 -> 与现状等价：counts 三条并列断言（judged 对基线件 / PASS 行 = judged+preinstall+selftest / 无 FAIL）
-// 关键：注入只延迟**数据端点**（/api/live 等），静态资源照常 —— 全局延迟会让整页一起变慢，测不到就绪等待。
-// 反向 R-l3-1（把 waitForExpr 退回「单次 sleep + 读一次」）在 test/empty-state-wait-reverse.test.js。
+//
+// 注入只延迟**数据端点**（/api/live 等），静态资源照常 —— 全局延迟会让整页一起变慢，测不到就绪等待。
+//
+// 反向开关内置在本文件（同 test/send-delivery.test.js 形态）：
+//   DSH_EMPTY_STATE_READINESS_REVERSE=1 node --test test/empty-state-readiness.test.js  # waitForExpr 退回单次采样
+//   DSH_EMPTY_STATE_READINESS_REVERSE=2 …  # 删掉取样前就绪闸门（不等待）
+//   DSH_EMPTY_STATE_READINESS_REVERSE=3 …  # 超预算静默放过（不记时序、不跳过内容）
+// 每模式：副本落外置盘 /media/xiaoqi/数据/tmp-work，断言锚点唯一命中=1，打印 [meta] mode=<n> ｜ copy=…；
+// 未知模式直接 assert 失败（fail-closed，不静默跳过）。
 // ============================================================================
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..')
-const SCRIPT = join(ROOT, 'scripts', 'check-empty-state.mjs')
+const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
+const reverseMode = process.env.DSH_EMPTY_STATE_READINESS_REVERSE || ''
+const tmpDirs = []
+
+const REVERSE_MUTATIONS = {
+  1: {
+    name: 'R-l3-1 waitForExpr 退回单次采样（不再轮询）',
+    file: 'scripts/check-empty-state.mjs',
+    from: [
+      '  let round = 0',
+      '  while (Date.now() - started <= budgetMs) {',
+    ].join('\n'),
+    to: [
+      '  let round = 0',
+      '  // 反向 R-l3-1：轮询被退回成「只采一次」，慢数据必红',
+      '  while (false) {',
+    ].join('\n'),
+  },
+  2: {
+    name: 'R-l3-2 删掉取样前就绪闸门（完全不等待数据）',
+    file: 'scripts/check-empty-state.mjs',
+    from: [
+      "      if (injectArg === 'slow-data') {",
+      '        // 闸门判的是「数据端点请求都回来了」，不是「页面上没有未接入」——后者在 member/workitem 页永远为真（合法空态文案）。',
+    ].join('\n'),
+    to: [
+      '      if (false) {',
+      '        // 反向 R-l3-2：取样前就绪闸门被人为删除',
+    ].join('\n'),
+  },
+  3: {
+    name: 'R-l3-3 超预算静默放过（不记时序、不跳过内容）',
+    file: 'scripts/check-empty-state.mjs',
+    from: [
+      "          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')",
+      '          if (!timingSkipped.includes(path)) timingSkipped.push(path)',
+      '          continue',
+    ].join('\n'),
+    to: '          // 反向 R-l3-3：超预算被静默放过（既不记时序，也不跳过内容判据）',
+  },
+}
+
+function localTmp(prefix) {
+  const base = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
+  mkdirSync(base, { recursive: true })
+  const dir = mkdtempSync(join(base, prefix))
+  tmpDirs.push(dir)
+  return dir
+}
+
+/** 正向：本树 + 本树脚本。反向：整树复制到外置盘副本、打唯一变异、子进程跑副本里的脚本。 */
+function prepareTree() {
+  if (reverseMode === '') return { root: ROOT, script: join(ROOT, 'scripts', 'check-empty-state.mjs'), reverse: null }
+  const mutation = REVERSE_MUTATIONS[reverseMode]
+  assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1|2|3）')
+  mkdirSync(EXT_BASE, { recursive: true })
+  const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c2-reverse-'))
+  tmpDirs.push(dir)
+  cpSync(ROOT, dir, {
+    recursive: true,
+    filter: (src) => !/[/\\\\](node_modules|\.git)([/\\\\]|$)/.test(src),
+  })
+  const file = join(dir, mutation.file)
+  const source = readFileSync(file, 'utf8')
+  const hits = source.split(mutation.from).length - 1
+  assert.equal(hits, 1, '反向变异点（' + mutation.name + '）必须唯一命中，实际 anchor-hit=' + hits)
+  writeFileSync(file, source.replace(mutation.from, () => mutation.to))
+  console.log('[meta] mode=' + reverseMode + ' ｜ ' + mutation.name + ' ｜ copy=' + file + ' ｜ anchor-hit=1')
+  return { root: dir, script: join(dir, 'scripts', 'check-empty-state.mjs'), reverse: mutation }
+}
+
+const { root: TREE_ROOT, script: SCRIPT, reverse: REVERSE } = prepareTree()
 const BASELINE = JSON.parse(readFileSync(join(HERE, 'fixtures', 'empty-state-check-baseline.json'), 'utf8'))
 
+test.after(() => {
+  for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
+})
+
 function runCheck(args, env = {}) {
-  const child = spawnSync(process.execPath, [SCRIPT, '--repo', ROOT, ...args], {
-    cwd: ROOT,
+  const childEnv = { ...process.env }
+  // node:test 的子进程里带着 NODE_TEST_CONTEXT 会让子测试静默跳过（rc=0 假绿），必须删掉
+  delete childEnv.NODE_TEST_CONTEXT
+  delete childEnv.DSH_EMPTY_STATE_READINESS_REVERSE
+  childEnv.DSH_PLUGIN_HARNESS_TMP = localTmp('agent-lines-c2-child-')
+  const child = spawnSync(process.execPath, [SCRIPT, '--repo', TREE_ROOT, ...args], {
+    cwd: TREE_ROOT,
     encoding: 'utf8',
     timeout: 300_000,
-    env: (() => {
-      const childEnv = { ...process.env }
-      delete childEnv.NODE_TEST_CONTEXT
-      childEnv.DSH_PLUGIN_HARNESS_TMP = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
-      return Object.assign(childEnv, env)
-    })(),
+    env: Object.assign(childEnv, env),
   })
   const output = String(child.stdout || '') + String(child.stderr || '')
-  return { status: child.status, output }
+  return { status: child.status, output, reverse: REVERSE }
 }
 
 function parseCounts(output) {
@@ -55,6 +138,15 @@ test('F1 数据端点慢（2s）但仍在预算内 -> 必须绿，且证明真�
   assert.ok(Number(wait[2]) >= 1, 'polls>=1 才证明这次真的等过；polls=0 说明注入没生效或等待被别处吸收（waited=0 只代表没有超时项）')
   assert.match(output, /EMPTY_STATE_READINESS: waited=0/, '预算内不得出现时序未就绪')
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/, '绿轮的归因必须是 none')
+})
+
+test('F2 超预算 -> 必须红，且红在时序不红在内容（内容 FAIL 行=0）', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=5000'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
+  assert.equal(status, 1, '超预算必须红（静默放过 = 把「没等到」藏起来）\n' + output.slice(-2000))
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '超预算的归因必须是 timing')
+  assert.equal(failLineCount(output), 0, '红在时序时不得再有内容 FAIL 行（否则「慢」被读成「内容违约」）')
+  assert.match(output, /EMPTY_STATE_TIMING_SKIPPED: pages=5/, '5 个页面都必须因未就绪跳过内容判据')
+  assert.match(output, /EMPTY_STATE: FAIL-TIMING/, '汇总行必须能与内容 FAIL 区分（FAIL-TIMING）')
 })
 
 test('F3 无注入 -> 与现状等价（counts 三条并列断言，基线来自基线件）', { timeout: 300_000 }, () => {
