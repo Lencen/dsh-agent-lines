@@ -1,7 +1,9 @@
 # mechanism baseline（已知红基线，棘轮用：只许减不许增）
 # ledger-md5=a1b39fc755a784452d4e599d3537a9c1
-# generated-at=2026-11-27T03:46:06+0800
-# source-report=/media/xiaoqi/数据/tmp-work/ledger-report-7091c03.txt
+# ledger=criteria/mechanism-ledger.json
+# generated-at=2026-12-01T07:58:21+08:00
+# rows=32
+# generator=scripts/check-mechanism-coverage.mjs --baseline-write
 # format=id<TAB>missingCodes
 m-board-readonly	R4
 m-dedupe	R4

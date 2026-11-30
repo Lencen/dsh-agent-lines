@@ -24,6 +24,7 @@
 //   R6 文档落点            docs[] 每项文件必须存在
 // 另：lib/tools.js 里的每个工具都必须在台账登记（tool:<name>），否则记为未登记红。
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -203,15 +204,26 @@ function parseBaseline(text) {
 }
 
 function renderBaseline(redList, ledgerPath) {
+  // generated-at 必须是**固定形态** <YYYY-MM-DDTHH:mm:ss>+08:00（D391 / D517）：
+  //   禁 toLocaleString（随 TZ 变）、禁 toISOString 直拼（尾部 Z 且有毫秒）；用 epoch+8h 切片再拼 +08:00。
+  const generatedAt = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 19) + '+08:00'
+  // ledger-md5 = 台账**原始字节**的 md5（对象是 --ledger，不是基线自身，也不是渲染产物）
+  const ledgerMd5 = createHash('md5').update(readFileSync(ledgerPath)).digest('hex')
+  // 头部不得写绝对路径（R7① / D471b）：仓内相对路径才可入仓；仓外则整行省略
+  const ledgerRel = !isAbsolute(ledgerPath) || ledgerPath.startsWith(SELF_ROOT + '/')
+    ? resolve(ledgerPath).slice(resolve(SELF_ROOT).length + 1)
+    : ''
+  const bodyRows = redList.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(r => r.id + '\t' + r.codes.join(';'))
   const head = [
     '# mechanism baseline（已知红基线，棘轮用：只许减不许增）',
-    '# ledger=' + ledgerPath,
-    '# generated-at=' + new Date().toISOString(),
+    '# ledger-md5=' + ledgerMd5,
+    ...(ledgerRel && !isAbsolute(ledgerRel) ? ['# ledger=' + ledgerRel] : []),
+    '# generated-at=' + generatedAt,
+    '# rows=' + bodyRows.length,
     '# generator=scripts/check-mechanism-coverage.mjs --baseline-write',
     '# format=id<TAB>missingCodes',
   ]
-  const body = redList.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(r => r.id + '\t' + r.codes.join(';'))
-  return head.concat(body).join('\n') + '\n'
+  return head.concat(bodyRows).join('\n') + '\n'
 }
 
 function readJson(file, what) {
@@ -428,14 +440,36 @@ if (baselinePath) {
       verdict,
       red: redList,
       baseline: { path: baselinePath, rows: base.rows.length, fixed, newRed: newReds.map(r => r.id) },
-      counts: { red: redList.length, baseline: base.rows.length, newRed: newReds.length, fixed: fixed.length },
+      counts: {
+        red: redList.length,
+        baseline: base.rows.length,
+        newRed: newReds.length,
+        fixed: fixed.length,
+        delta: redList.length - base.rows.length,
+      },
+      redIds: redList.map(r => r.id),
+      newRedIds: newReds.map(r => r.id),
+      fixedIds: fixed.slice(),
     }, null, 2))
   } else {
     printReport(res)
     for (const r of newReds) console.log('NEW RED: ' + r.id + ' (' + r.codes.join(';') + ')')
     if (fixed.length) console.log('FIXED（可从基线摘掉）: ' + fixed.join(', '))
     console.log('BASELINE red=' + redList.length + ' baseline=' + base.rows.length)
+    // 双向闭合四数（D458/D535）：delta 只能看总量差，必须同时给 new_red / fixed 两个分量
+    const delta = redList.length - base.rows.length
+    console.log('BASELINE current_red=' + redList.length
+      + ' baseline_rows=' + base.rows.length
+      + ' new_red=' + newReds.length
+      + ' fixed=' + fixed.length
+      + ' delta=' + (delta >= 0 ? '+' + delta : String(delta)))
+    // 逐 id 对账（D458③）：只报数字可以靠两个假数字拼出来，必须逐 id
+    for (const r of redList) console.log('RED-ID: ' + r.id + ' (' + r.codes.join(';') + ')')
+    for (const r of newReds) console.log('NEW-RED-ID: ' + r.id + ' (' + r.codes.join(';') + ')')
+    for (const id of fixed) console.log('FIXED-ID: ' + id)
     console.log('MECHANISM_BASELINE: ' + verdict + (verdict === 'RED' ? '（' + newReds.length + ' 条基线外新红）' : '（红集合 ⊆ 基线）'))
+    // RATCHET 判定行必须**恰 1 行**且落在最后 3 行内（D466）：中途一行 'RATCHET: PASS' 不得蒙混
+    console.log('RATCHET: ' + (newReds.length ? 'FAIL' : 'PASS') + ' delta=' + (delta >= 0 ? '+' + delta : String(delta)))
   }
   process.exit(verdict === 'RED' ? EXIT_RED : EXIT_PASS)
 }
