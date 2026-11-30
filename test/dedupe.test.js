@@ -207,8 +207,11 @@ test('CLI send uses the same sliding window', () => {
     store.acquire({ agentId: 'agent-deepseek', line: 'worker', sessionId: 's-w', instanceId: 'i-w', ttlMs: 60000 })
     store.close()
     const args = ['bin/dsh-agent-lines.js', '--db', db, '--json', 'send', '--from', 'manager', '--to', 'worker', '--text', 'cli same']
-    const first = JSON.parse(execFileSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' }))
-    const second = JSON.parse(execFileSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' }))
+    // 判据硬化：两次 CLI 冷启动串行（实测 1.6-2.0s/次）会挤爆默认 5000ms 窗口；本用例只测「同窗口去重」，
+    // 故显式把窗口拉到 60s（只影响本用例，不改 bin 默认值）。
+    const cliEnv = { ...process.env, DSH_AGENT_LINES_DEDUPE_WINDOW_MS: '60000' }
+    const first = JSON.parse(execFileSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8', env: cliEnv }))
+    const second = JSON.parse(execFileSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8', env: cliEnv }))
     assert.equal(first.deduplicated, false)
     assert.equal(second.deduplicated, true)
     assert.equal(second.id, first.id)

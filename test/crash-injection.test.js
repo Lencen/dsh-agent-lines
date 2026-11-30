@@ -10,7 +10,11 @@ import { LineStore } from '../lib/store.js'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 100)
 
-async function waitFor(fn, timeoutMs = 5000) {
+// 判据硬化（负载无关）：默认上界取实测冷启动 1.6-2.0s 的 7.5 倍；可用 CRASH_WAIT_MS 覆盖
+const WAIT_MS = Number(process.env.CRASH_WAIT_MS ?? 15000)
+const load1 = () => Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[0])
+
+async function waitFor(fn, timeoutMs = WAIT_MS) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     if (fn()) return true
@@ -49,7 +53,7 @@ test('kill -9 during delivery converges; no unexplained messages', { timeout: 18
       const claimed = await waitFor(() => existsSync(marker))
       child.kill('SIGKILL')
       await exited
-      assert.ok(claimed, 'child ' + i + ' never claimed a message')
+      assert.ok(claimed, 'child ' + i + ' never claimed a message（等待上界 ' + WAIT_MS + 'ms 用尽；当次 load1=' + load1() + '）')
       // 模拟重启：下次 claim 会把超时的 claimed 重新排队
       store.claim({ agentId: 'agent-demo', line: 'backend', instanceId: 'i-b', limit: 1, claimTimeoutMs: 0 })
     }
