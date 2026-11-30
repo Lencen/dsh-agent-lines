@@ -139,6 +139,8 @@ function runCheck(args, env = {}) {
   delete childEnv.NODE_TEST_CONTEXT
   delete childEnv.DSH_EMPTY_STATE_READINESS_REVERSE
   childEnv.DSH_PLUGIN_HARNESS_TMP = localTmp('agent-lines-c2-child-')
+  // Lead 12:42 锁协议：并行跑时允许等更久，别自己撞自己的 chrome 锁（默认 90s，这里抬到 180s）。
+  childEnv.DSH_EMPTY_STATE_CDP_LOCK_MS = '180000'
   const child = spawnSync(process.execPath, [SCRIPT, '--repo', TREE_ROOT, ...args], {
     cwd: TREE_ROOT,
     encoding: 'utf8',

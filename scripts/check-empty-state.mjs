@@ -214,7 +214,10 @@ console.log('INFO fixture team-board.json md5=' + createHash('md5').update(board
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true, injectLive503: injectArg === 'live503' })
 // CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
 // 等待上限 WAIT_TIMEOUT，超时直接失败而不是随机端口硬撞
-const WAIT_TIMEOUT = 20000
+// Lead 12:42 锁协议：同一时刻只能有一个 chrome 门禁；等待上限可配（默认 90s，避免 node --test 并行自撞）。
+const WAIT_TIMEOUT = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || 90000)
+// GATE 协议行：起停各写一行，别人看到 GATE-START 就不抢 chrome（Lead 12:42 定）。
+console.log('GATE-START ' + process.pid + ' ' + process.argv.slice(2).join(' '))
 const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
 async function acquireLock (timeoutMs) {
   const started = Date.now()
@@ -439,7 +442,13 @@ try {
         if (!dataReady.ok) {
           // fail-closed：时序未就绪 -> 本页内容判据**不判**（把「没等到」判成「内容违约」是最坏的假红）；
           // 但必须让整轮红（rc=1），否则「超预算」会被静默放过 —— 红在时序，不红在内容。
-          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（取样前的就绪闸门）')
+          // Lead 12:42 护栏②：超预算必须能看到半截证据（renders 帧数 + nodes 两帧计数），不是只换词。
+          const frames = []
+          for (let fi = 0; fi < 2; fi++) {
+            try { frames.push(Number(await evaluate("document.querySelectorAll('.bd-unavailable').length"))) } catch { frames.push(-1) }
+            if (fi === 0) await sleep(250)
+          }
+          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（就绪闸门；renders=' + frames.length + ' nodes=' + frames.join('/') + '）')
           if (!timingSkipped.includes(path)) timingSkipped.push(path)
           continue
         }
@@ -827,15 +836,23 @@ try {
   const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
   console.log('EMPTY_STATE_COUNTS: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases)
   // 归因（结构化，不靠人读 detail 猜）：timing=有时序未就绪；words=词表/标签类；content=内容违约；none=无红。
-  const cause = readinessTimeout.length > 0 ? 'timing'
+  const CAUSE_VALUES = ['none', 'timing', 'words', 'content']
+  const cause0 = readinessTimeout.length > 0 ? 'timing'
     : failures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
       : failures.length > 0 ? 'content' : 'none'
+  const cause = cause0
+  // Lead 12:42 批准的四值域：在代码里枚举 + 输出前校验，未知值 fail-closed（不静默打新词）。
+  if (!CAUSE_VALUES.includes(cause)) {
+    console.log('FAIL EMPTY_STATE_READINESS_CAUSE 值不在值域: ' + cause + '（允许 ' + CAUSE_VALUES.join('|') + '）')
+    failures.push('READINESS_CAUSE 值域外: ' + cause)
+  }
   console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
   if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
   if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout }))
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
   process.exitCode = (failures.length > 0 || readinessTimeout.length > 0) ? 1 : 0
 } finally {
+  console.log('GATE-END ' + process.pid)
   try { if (ws) ws.close() } catch {}
   try { chromeProc.kill() } catch {}
   try { if (typeof releaseLock === 'function') releaseLock() } catch {}
