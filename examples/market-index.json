@@ -50,11 +50,11 @@
         ]
       },
       "dist-tags": {
-        "latest": "0.15.0"
+        "latest": "0.14.2"
       },
       "versions": [
         {
-          "version": "0.15.0",
+          "version": "0.14.2",
           "publishTimestamp": 1795498497,
           "source": {
             "type": "npm"

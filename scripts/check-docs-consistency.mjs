@@ -318,19 +318,34 @@ const PAIRS = [
   const noteEn = read('docs/en/index.html').match(/Latest version: <b>v(\d+\.\d+\.\d+)<\/b>/)
   const miz = JSON.parse(read('docs/market-index.json')).plugins?.[0] ?? {}
   const mie = JSON.parse(read('examples/market-index.json')).plugins?.[0] ?? {}
+  // 版本声明（GitHub 发布口径）：站点中英 + package.json 必须同值。
+  const pkgVersion = JSON.parse(read('package.json')).version
   const vals = {
+    'package.json': pkgVersion,
     'docs/index.html': noteZh === null ? null : noteZh[1],
     'docs/en/index.html': noteEn === null ? null : noteEn[1],
-    'docs/market-index.json#dist-tags.latest': miz['dist-tags']?.latest ?? null,
-    'docs/market-index.json#versions[0]': miz.versions?.[0]?.version ?? null,
-    'examples/market-index.json#dist-tags.latest': mie['dist-tags']?.latest ?? null,
-    'examples/market-index.json#versions[0]': mie.versions?.[0]?.version ?? null,
   }
   const missing = Object.entries(vals).filter(([, v]) => v === null || v === undefined).map(([k]) => k)
   const values = [...new Set(Object.values(vals).filter(v => v !== null && v !== undefined))]
   if (missing.length) fail('C14 release claims present', 'missing: ' + missing.join(','))
   else if (values.length !== 1) fail('C14 release claims consistent', JSON.stringify(vals))
   else ok('C14 release claims consistent (' + values[0] + ')')
+
+  // C14c market-index 是 **npm registry 索引**（字段 source.type=npm / publishTimestamp），不是 GitHub 发布声明。
+  // 72h npm 窗口期里它必然落后于 site 版本：只要求两处自洽 + **不得超前于 package.json**（提前声称已上 npm 即造假）。
+  const miVals = {
+    'docs/market-index.json#dist-tags.latest': miz['dist-tags']?.latest ?? null,
+    'docs/market-index.json#versions[0]': miz.versions?.[0]?.version ?? null,
+    'examples/market-index.json#dist-tags.latest': mie['dist-tags']?.latest ?? null,
+    'examples/market-index.json#versions[0]': mie.versions?.[0]?.version ?? null,
+  }
+  const miValues = [...new Set(Object.values(miVals).filter(v => v !== null && v !== undefined))]
+  const miMissing = Object.entries(miVals).filter(([, v]) => v === null || v === undefined).map(([k]) => k)
+  const cmp = (a, b) => { const pa = a.split('.').map(Number); const pb = b.split('.').map(Number); for (let i = 0; i < 3; i += 1) { if (pa[i] !== pb[i]) return pa[i] - pb[i] } return 0 }
+  if (miMissing.length) fail('C14c market-index present', 'missing: ' + miMissing.join(','))
+  else if (miValues.length !== 1) fail('C14c market-index self-consistent', JSON.stringify(miVals))
+  else if (cmp(miValues[0], pkgVersion) > 0) fail('C14c market-index must not lead package.json', 'market-index=' + miValues[0] + ' > package.json=' + pkgVersion + '（npm 索引不得提前声称已发布）')
+  else ok('C14c market-index self-consistent (' + miValues[0] + ' <= package.json ' + pkgVersion + ')')
 }
 
 // ---------- C14b 发布声明 == 最高 git tag（防"未发布却说已发布"） ----------
