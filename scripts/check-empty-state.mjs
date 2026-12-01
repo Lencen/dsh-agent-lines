@@ -25,7 +25,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--slow-only <substr>', '--print-check-count', '--drop-n <n>', '--file <path>', '--attrib-map'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--slow-only <substr>', '--with-defect <path@ms>', '--print-check-count', '--drop-n <n>', '--file <path>', '--attrib-map'],
   description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -43,6 +43,7 @@ const argv = guardArgs({
     '--inject': '故障注入：live503（E5 用，模拟 /api/live 读取失败）｜slow-data（C2 用，只延迟数据端点，页面自身仍快）',
     '--delay-ms': '--inject=slow-data 的延迟毫秒数（默认 1200）；只作用于 /api/live 等数据端点，不拖慢静态资源',
     '--slow-only': '--inject=slow-data 的端点过滤子串（默认空=全部数据端点慢）；用于造「部分页跳过、部分页就绪」的场景',
+    '--with-defect': '与 --inject 可共存的第二注入：<页面路径前缀>@<毫秒>，到点删掉该页末位 1 个 [data-block] 容器（F7 用：超预算轮里真实内容违约必须红在内容）',
     '--print-check-count': '跑完后额外打印一行 EMPTY_STATE_PRINT_CHECK_COUNT（供基线留痕/重定基线用）',
     '--drop-n': '--inject=drop-blocks 时删掉几个块容器（默认 3）；F5 用：部分渲染必须让内容判据咬住',
     '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）',
@@ -76,6 +77,15 @@ if (!Number.isFinite(delayMsRaw) || delayMsRaw < 0) { console.log('FAIL --delay-
 const delayMs = Math.round(delayMsRaw)
 // 只让「URL 含该子串」的数据端点变慢：用来造部分页就绪、部分页超时的场景（lead 12:57 护栏④②）。
 const slowOnly = String(val('--slow-only') || '')
+// Lead 0.15.1 ③（反向）：与 --inject 可共存的第二注入——在指定页到点删掉末位一个 [data-block] 容器，
+// 用来证明「超预算轮里真实内容违约仍红成内容，不被时序跳过吞掉」。格式 --with-defect=<path前缀>@<毫秒>，如 /member@1500。
+const withDefectRaw = String(val('--with-defect') || '')
+let withDefect = null
+if (withDefectRaw) {
+  const dm = /^([^@]+)@(\d+)$/.exec(withDefectRaw)
+  if (!dm) { console.log('FAIL --with-defect 格式必须是 <页面路径前缀>@<毫秒>（如 /member@1500）；收到：' + withDefectRaw); process.exit(3) }
+  withDefect = { pathPrefix: dm[1], atMs: Math.round(Number(dm[2])) }
+}
 const printCheckCount = argv.includes('--print-check-count')
 const dropN = Math.max(1, Math.round(Number(val('--drop-n') || 3)))
 if (!Number.isFinite(dropN)) { console.log('FAIL --drop-n 必须是正整数'); process.exit(3) }
@@ -416,6 +426,12 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', { source: drop })
     console.log('INFO inject=drop-blocks drop-n=' + dropN + '（删末尾 N 个块容器；内容判据必须因此咬红）')
   }
+  // Lead 0.15.1 ③：页面级内容缺陷注入（与 --inject=slow-data 共存：只命中路径前缀匹配的那一页）
+  if (withDefect) {
+    const defect = '(function(){var P=' + JSON.stringify(withDefect.pathPrefix) + ',AT=' + withDefect.atMs + ';window.__DEFECT_ARMED=(window.__DEFECT_ARMED||0)+1;window.__DEFECT_URL=location.pathname+location.search;var HERE=(location.pathname+location.search).replace(/^\/+,'/');if(HERE.indexOf(P)!==0){window.__DEFECT_SKIP=(window.__DEFECT_SKIP||0)+1;return}function boot(){setTimeout(function(){var all=Array.prototype.slice.call(document.querySelectorAll("[data-block]"));window.__DEFECT_TOTAL=all.length;window.__DEFECT_LAST=all.length?all[all.length-1].getAttribute("data-block"):null;if(all.length){all[all.length-1].remove()}window.__DEFECT_FIRED=(window.__DEFECT_FIRED||0)+1},AT)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: defect })
+    console.log('INFO with-defect path-prefix=' + withDefect.pathPrefix + ' at-ms=' + withDefect.atMs + '（到点删末位 1 个 [data-block] 容器；内容判据必须咬住）')
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: 1000, deviceScaleFactor: 1, mobile: viewport <= 480 })
   if (useTouch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   const evaluate = async (expression) => {
@@ -431,7 +447,28 @@ try {
   // 三次取样（Lead 03:06 抓到的 nodes=0 抖动根治）：每次换缓存穿透参数重新导航，
   // 仍为 0 才算「页面确实没渲染」，交由调用方用 data-gap-ready 区分 WAIT_TIMEOUT
   const openPage = async (path) => {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Lead 0.15.1 ②：取样期间守望——闸门 OK 只代表「取样前一刻没有在飞请求」；
+    // data-gap-ready 翻转与数据端点请求发出的先后是竞态（机器负载会拉宽这条缝）：
+    // 取样期撞见 in-flight / 新发起 ⇒ 样本取自「数据还在路上」的半截 DOM，不许拿去判内容，改红在时序（fail-closed）。
+    const slowDataProbe = () => evaluate('(function(){var s=window.__SLOW_DATA;return JSON.stringify({seen:s?s.seen:0,pend:s?s.pending:0})})()').catch(() => null)
+    attemptLoop: for (let attempt = 0; attempt < 3; attempt++) {
+      let gateSeen = -1
+      const dataStillSettling = async () => {
+        let v = null
+        try { v = JSON.parse(String(await slowDataProbe())) } catch {}
+        if (!v) return { bad: true, seen: '?', pend: '?' }
+        return { bad: v.pend > 0 || v.seen !== gateSeen, seen: v.seen, pend: v.pend }
+      }
+      const lateDataAbort = async (where) => {
+        const ds = await dataStillSettling()
+        if (!ds.bad) return false
+        if (!timingSkipped.includes(path)) {
+          readinessTimeout.push('COLLECT ' + path + ' ' + where + '数据端点仍不在场（seen=' + ds.seen + '/闸门基线=' + gateSeen + ' pend=' + ds.pend + '）—— 样本来自「数据还在路上」的半截 DOM，不判内容；红在时序')
+          console.log('FAIL-TIMING ' + path + ' ' + where + '数据端点仍不在场（seen=' + ds.seen + '/闸门基线=' + gateSeen + ' pend=' + ds.pend + '）—— 红在时序，不判内容')
+          timingSkipped.push(path)
+        }
+        return true
+      }
       const u = attempt === 0 ? path : path + (path.includes('?') ? '&' : '?') + '__retry=' + attempt + '&t=' + Date.now()
       await send('Page.navigate', { url: url + u })
       // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
@@ -457,9 +494,12 @@ try {
             if (fi === 0) await sleep(250)
           }
           if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（就绪闸门；renders=' + frames.length + ' nodes=' + frames.join('/') + '）')
+          // Lead 0.15.1 ②：超预算页的失败行必须显式 FAIL-TIMING（不混入内容 FAIL 计数；rc 仍为 1）
+          if (!timingSkipped.includes(path)) console.log('FAIL-TIMING ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（就绪闸门；renders=' + frames.length + ' nodes=' + frames.join('/') + '）—— 红在时序，不判内容')
           if (!timingSkipped.includes(path)) timingSkipped.push(path)
           continue
         }
+        gateSeen = (dataReady.value && Number.isFinite(dataReady.value.seen)) ? dataReady.value.seen : -1
       }
       // 取样窗口（QA 2026-11-26 05:26 定责）：overview 在 ~440ms 还是 0，~690ms 才涨到 9（其它视图的隐藏节点后进 DOM）。
       // 旧判据「连续两帧相同」最早 250~500ms 就 break，只验到当前视图那 5 个 -> 覆盖 5/9。
@@ -476,6 +516,7 @@ try {
       let same = 0
       for (let i = 0; i < 20; i++) {
         const c = Number(await evaluate("document.querySelectorAll('.bd-unavailable').length"))
+        if (injectArg === 'slow-data' && await lateDataAbort('取样期间')) continue attemptLoop
         frames += 1
         last = c
         if (c === last && i > 0) same += 1
@@ -500,7 +541,10 @@ try {
         nodes = JSON.parse(String(await evaluate(COLLECT)))
         prevSig = JSON.stringify(nodes)
         rendersSeen.push(nodes.length)
+        if (injectArg === 'slow-data' && await lateDataAbort('稳定窗内')) continue attemptLoop
       }
+      // 末次守望：即便稳定窗提前 break，也在定论前再确认一次（把竞态窗口关到最后一个样本之后）
+      if (injectArg === 'slow-data' && await lateDataAbort('定论前')) continue attemptLoop
       const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]
       if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }
       if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }
@@ -543,8 +587,11 @@ try {
   const bareCounts = []
   const shortProbe = []
   let demoNoteTotal = 0
+  // Lead 0.15.1 ②：被判页清单/时序跳过页清单分开结构化输出（断言按页域取数，不再数全轮 FAIL 行）
+  const contentJudgedPages = []
   for (const p of pages) {
     const pageSample = await openPage(p.path)
+    if (!pageSample.unstable && !timingSkipped.includes(p.path)) contentJudgedPages.push(p.page)
     // F4：取样不稳定时不返回半截节点，这里记红（红因写清楚：renders/nodes 序列），不落进内容判据。
     if (pageSample.unstable) {
       const seen = (pageSample.nodesSeen || []).join('/')
@@ -687,6 +734,7 @@ try {
         console.log('ATTRIB ' + p.page + ' ' + am)
         console.log('ATTRCNT ' + p.page + ' cls=' + cnt.cls + ' attr=' + cnt.attr + ' vis=' + cnt.vis + ' gaps=' + cnt.gaps)
       }
+      if (withDefect) console.log('INFO DEFECT-DIAG ' + p.page + ' ' + String(await evaluate('(function(){return JSON.stringify({armed:window.__DEFECT_ARMED||0,skip:window.__DEFECT_SKIP||0,fired:window.__DEFECT_FIRED||0,last:window.__DEFECT_LAST||null,total:window.__DEFECT_TOTAL||null,blocks:document.querySelectorAll("[data-block]").length,url:window.__DEFECT_URL||null})})()')))
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
       const M = Number(b.count); const N2 = Number(b.total)
@@ -844,6 +892,9 @@ try {
   // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
   const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
   console.log('EMPTY_STATE_COUNTS: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases)
+  // Lead 0.15.1 ②：新增结构化两行——被判页清单 / 时序跳过页清单（EMPTY_STATE_COUNTS 分项保留）
+  console.log('EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=' + contentJudgedPages.length + '  ' + (contentJudgedPages.length ? contentJudgedPages.join(' ｜ ') : '（none）'))
+  if (timingSkipped.length > 0) console.log('EMPTY_STATE_TIMING_SKIPPED_PAGES: pages=' + timingSkipped.length + '  ' + timingSkipped.join(' ｜ '))
   // 归因（结构化，不靠人读 detail 猜）：timing=有时序未就绪；words=词表/标签类；content=内容违约；none=无红。
   const CAUSE_VALUES = ['none', 'timing', 'words', 'content']
   const cause0 = readinessTimeout.length > 0 ? 'timing'
@@ -857,7 +908,7 @@ try {
   }
   console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
   if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
-  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout }))
+  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
   process.exitCode = (failures.length > 0 || readinessTimeout.length > 0) ? 1 : 0
 } finally {

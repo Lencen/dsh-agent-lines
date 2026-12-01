@@ -168,6 +168,16 @@ function parseCounts(output) {
 
 const passLineCount = (output) => output.split('\n').filter((line) => line.startsWith('PASS ')).length
 const failLineCount = (output) => output.split('\n').filter((line) => line.startsWith('FAIL ')).length
+// Lead 0.15.1 ②：内容 FAIL 与时序 FAIL-TIMING 分开数（'FAIL-TIMING ' 不以 'FAIL ' 开头，天然不混入内容计数）
+const failTimingLineCount = (output) => output.split('\n').filter((line) => line.startsWith('FAIL-TIMING ')).length
+const contentFailLines = (output) => output.split('\n').filter((line) => line.startsWith('FAIL '))
+// 结构化页清单：被判页 / 时序跳过页（0.15.1 ② 新增；断言按页域取数，不再数全轮 FAIL 行）
+function parsePageLines(output) {
+  const jm = /EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=(\d+)(?:\s+([^\n]*))?/.exec(output)
+  const sm = /EMPTY_STATE_TIMING_SKIPPED_PAGES: pages=(\d+)(?:\s+([^\n]*))?/.exec(output)
+  assert.ok(jm, '输出里必须有 EMPTY_STATE_CONTENT_JUDGED_PAGES 结构行\n' + output.slice(-1200))
+  return { judged: Number(jm[1]), judgedViews: jm[2] || '', skipped: sm ? Number(sm[1]) : 0, skippedViews: sm ? (sm[2] || '') : '' }
+}
 
 test('F1 数据端点慢（2s）但仍在预算内 -> 必须绿，且证明真的等过（polls>=1）', { timeout: 300_000 }, () => {
   const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=2000'])
@@ -189,7 +199,13 @@ test('F2 超预算 -> 必须红，且红在时序不红在内容（内容 FAIL �
   const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=5000', '--slow-only=/api/team-metrics'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
   assert.equal(status, 1, '超预算必须红（静默放过 = 把「没等到」藏起来）\n' + output.slice(-2000))
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '超预算的归因必须是 timing')
-  assert.equal(failLineCount(output), 0, '红在时序时不得再有内容 FAIL 行（否则「慢」被读成「内容违约」）')
+  // Lead 0.15.1 ②：断言从「全轮 FAIL 行=0」改为「被判页范围内内容 FAIL=0」——时序页的失败行显式 FAIL-TIMING，
+  // 不与内容 FAIL 同串计数（负载一上来「慢」混进内容计数，就是 b 日志 not ok 80 那种假红）。
+  const pg = parsePageLines(output)
+  assert.ok(pg.judged > 0, '必须有页面真的被判过（CONTENT_JUDGED_PAGES>0），否则「跳过」就是遮羞布')
+  const cFails = contentFailLines(output)
+  assert.equal(cFails.length, 0, '被判页范围内内容 FAIL 必须为 0（此刻出现 FAIL 行 = 把「慢」读成内容违约）：\n' + cFails.join('\n'))
+  assert.equal(failTimingLineCount(output), pg.skipped, '跳过页数必须与 FAIL-TIMING 行数一致（一页一行、显式留痕）：FAIL-TIMING=' + failTimingLineCount(output) + ' TIMING_SKIPPED_PAGES=' + pg.skipped + '\n' + output.slice(-600))
   const skipped = output.match(/EMPTY_STATE_TIMING_SKIPPED: pages=(\d+)/)
   assert.ok(skipped, '超预算必须显式写出跳过页数（EMPTY_STATE_TIMING_SKIPPED: pages=n）')
   const skippedPages = Number(skipped[1])
@@ -248,4 +264,18 @@ test('F6 反遮蔽：预算内注入真实内容缺陷 -> 必须红成 content�
   const counts = parseCounts(output)
   assert.equal(counts.judged, BASELINE.judged, '内容判据必须照判满（judged 与基线一致）')
   assert.ok(failLineCount(output) > 0, '必须真的有内容 FAIL 行')
+})
+
+test('F7 反遮蔽（负载形状）：超预算轮内注入真实内容缺陷 -> 仍红成内容，不被时序跳过吞掉', { timeout: 300_000 }, () => {
+  // Lead 0.15.1 ③：降噪不许降灵敏度——超预算轮（部分页红在时序）里，对必然就绪的 member 页注入真实内容违约
+  //（--with-defect=/member@1500：到点删末位 1 个 [data-block] 容器）。member 不依赖 team-metrics，不得被时序吞掉，
+  // 必须照判且红成内容 FAIL 行；时序跳过页照常存在（证明这就是超预算形状）。
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=5000', '--slow-only=/api/team-metrics', '--with-defect=/member@1500'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
+  assert.equal(status, 1, '真实内容缺陷必须让超预算轮仍红\n' + output.slice(-2000))
+  const pg = parsePageLines(output)
+  assert.ok(pg.skipped >= 1, '本轮仍是超预算形状（必须有时序跳过页），否则测的不是「时序+违约」并存场景')
+  assert.ok(pg.judgedViews.indexOf('member') >= 0, 'member（不依赖 team-metrics、必然就绪）必须在被判页清单里，否则被时序吞了：' + pg.judgedViews)
+  assert.ok(pg.skippedViews.indexOf('member') < 0, 'member 不得出现在时序跳过清单里：' + pg.skippedViews)
+  const memberFails = contentFailLines(output).filter((l) => l.indexOf('member') >= 0)
+  assert.ok(memberFails.length > 0, 'member 的真实内容违约必须红成内容 FAIL 行（红在内容，不止靠时序红）：\n' + contentFailLines(output).join('\n'))
 })
