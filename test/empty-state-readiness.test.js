@@ -149,6 +149,27 @@ const REVERSE_MUTATIONS = {
     from: "  if (contentFailures.length + collectFailures.length + selftestFailures.length > 0) {\n    console.log('EMPTY_STATE_FAIL_DETAIL: content=' + JSON.stringify(contentFailures) + ' collect=' + JSON.stringify(collectFailures) + ' selftest=' + JSON.stringify(selftestFailures))\n  }",
     to: "  // （反向 R-⑤：FAIL_DETAIL 无条件打印已删）",
   },
+  13: {
+    name: 'R-①b 汇总行基线标注被去（judged=/114 对照不可见）',
+    expect: 'F4/F9 的 judged 标注断言独自红（逐断言验证，Lead 21:41 要求②）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '/' + BASELINE_JUDGED + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))",
+    to: "  console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))",
+  },
+  14: {
+    name: 'R-①c 被判页清单行被删（pages<5 比对无输入）',
+    expect: 'F4 的 pages<5 断言独自红（cj=null 路径）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  console.log('EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=' + contentJudgedPages.length + '  ' + (contentJudgedPages.length ? contentJudgedPages.join(' ｜ ') : '（none）'))",
+    to: "  console.log('（反向 R-①：CONTENT_JUDGED_PAGES 行已删）')",
+  },
+  15: {
+    name: 'R-②b C14b SKIP 场景行被删（场景存在性断言无输入）',
+    expect: 'F11 的 SKIP C14b 存在性断言独自红',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })\n    console.log('SKIP C14b release claims match tag (no git tag available)')",
+    to: "    // （反向 R-②：C14b SKIP 场景已删）",
+  },
 }
 
 function localTmp(prefix) {
