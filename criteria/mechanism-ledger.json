@@ -707,6 +707,32 @@
         "docs/PROTOCOL.md"
       ],
       "reverse": []
+    },
+    {
+      "id": "tool:line_restart",
+      "name": "line_restart",
+      "contract": "语义化重建会话：Session 丢失或租约不在本实例时新建 Session（0.14.4 P3-B / D50；wake=同 Session，restart=新 Session，hibernate=停投递保 Session）",
+      "criteria": [
+        "test/restart.test.js",
+        "test/restart-concurrency.test.js",
+        "test/restart-orphan-record-failure.test.js"
+      ],
+      "observability": [
+        "lifecycle",
+        "session_id",
+        "lease"
+      ],
+      "boundaries": [
+        "参数越界/非法调用必须返回明确错误码（PROTOCOL.md）",
+        "非 manager 身份调用须被拒",
+        "重启预约锁/孤儿登记失败必须可见（fail-closed，不许静默降级）"
+      ],
+      "fallback": "用 line_observe / doctor 复核会话与租约；孤儿登记失败路径见 KNOWN_ISSUES K10 与 FIELD-REPORT P3-B",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "CHANGELOG.md"
+      ],
+      "reverse": []
     }
   ]
 }

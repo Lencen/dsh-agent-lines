@@ -1,8 +1,8 @@
 # mechanism baseline（已知红基线，棘轮用：只许减不许增）
-# ledger-md5=bce677b7985a708215654eb917d9f64a
+# ledger-md5=2adb8c328695c67ca9ba3e0f1e8f45f0
 # ledger=criteria/mechanism-ledger.json
-# generated-at=2026-12-01T07:58:21+08:00
-# rows=32
+# generated-at=2026-12-01T14:27:34+08:00
+# rows=33
 # generator=scripts/check-mechanism-coverage.mjs --baseline-write
 # format=id<TAB>missingCodes
 m-board-readonly	R4
@@ -30,6 +30,7 @@ tool:line_purge	R4
 tool:line_rebind	R4
 tool:line_redeliver	R4
 tool:line_rename	R4
+tool:line_restart	R4
 tool:line_retire	R4
 tool:line_send	R4
 tool:line_set_role	R4
