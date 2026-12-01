@@ -2,6 +2,59 @@
 
 [English](CHANGELOG.en.md) | 中文
 
+## 0.15.1（开发中，未发布）
+
+> **开发中**：本版**只修判据缺陷（13 条 + 探针自检 ⑭），不改产品行为**。
+> **发布时点**：0.15.0 上线 npm 之后 —— 0.15.1 不得先于 0.15.0 出现在 npm。
+> **版本号已改、包可先打**；`docs/market-index.json` 与 README「当前发布」**仍写 0.15.0**（未发布不得提前入列，见 0.15.0 的 market-index 假条目教训）。
+
+### 判据缺陷修复
+
+**P0-A 静默型（没判却像判了）**
+
+- ① RED_JUDGED_DROP：整页静默跳过（judged 少 22 条、无任何告警）
+- ② RED_SILENT_SKIP：SKIP 之后仍输出裸 PASS
+- ③ RED_DOUBLE_VERDICT：同一个 check 名既 SKIP 又 PASS
+- ④ CAUSE_GAP：CAUSE 与 failures 构成脱节（整页跳过既不进 CAUSE 也不落 skipped）
+- ⑤ RED_FAIL_WITHOUT_DETAIL：failures[] 有项但无明细行（汇总行不带 first=）
+
+**P0-B 假绿型（判了但判错）**
+
+- ⑥ RED_BUDGET_OVERRUN：单轮超预算被吞（超 2.7 倍仍 PASS）
+- ⑦ RED_EMPTY_SET：空集假绿 PASS(0 checks) rc=0
+- ⑧ FAIL_NAMED：失败无条目名（并入 ⑤）
+
+**P0-C 环境型**
+
+- ⑨ RED_LOCK_STALE_UNREMOVABLE：锁无 liveness、unlink EPERM 被静默吞
+- ⑩ RED_FIXED_BUDGET：STABLE_BUDGET_MS 硬编码（env 覆盖不生效）
+- ⑪ RED_GREEN_INVISIBLE：绿轮无 polls/耗时/CDP 往返，绿不可解释
+
+**P0-D 基础设施**
+
+- ⑫ `--json` 取证接口 + 发布前必跑
+
+**P0-E 计数口径**
+
+- ⑬ RED_COUNT_DENOM：汇总行 FAIL (n/m) 分子分母不同域（n 可 > m）
+
+**探针级自检**
+
+- ⑭ probe selftest 必须能检测自身被删（M1 删赋值行 / M2 删 fail 行后仍绿 ⇒ 判红）
+
+### 进度（2026-12-01）
+
+| 状态 | 条目 |
+|---|---|
+| 已完成 | ⑥ ⑩ ⑪ ⑬（F2，`07ca430`，Lead 验收通过） |
+| 在做 | ① ② ④ ⑤（P0-A） |
+| 待做 | ③ ⑦ ⑨ ⑫ ⑭ |
+
+### 来源
+
+缺陷清单与逐条判据见 `plugin-team/CRITERIA-DEFECTS-0.15.1.md`（13 条，commit `402cff9`）；
+反向证据固化见 `plugin-team/verification/F2-REVERSE-EVIDENCE-2026-12-01.md`（commit `27ac9ec`）。
+
 ## 0.15.0 (2026-12-01，待发布)
 
 > **待发布**：分支 `p9/0.15.0`（= `p8/0.14.5-vendoring` 并入 `p7/0.14.4-harness`）· 回退位 v0.14.3 · npm 受 72 小时发布锁，发布日周四。

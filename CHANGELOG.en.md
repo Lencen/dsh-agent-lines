@@ -2,6 +2,59 @@
 
 English | [中文](CHANGELOG.md)
 
+## 0.15.1 (in development, unreleased)
+
+> **In development**: this release **fixes criteria defects only (13 items + probe selftest ⑭)**; no product behaviour change.
+> **Release timing**: after 0.15.0 is on npm — 0.15.1 must not appear on npm before 0.15.0.
+> **Version bumped, package can be built**; `docs/market-index.json` and README "current release" **still say 0.15.0** (unreleased must not be listed early — see the 0.15.0 market-index fake-entry lesson).
+
+### Criteria defect fixes
+
+**P0-A silent type (looks judged but isn't)**
+
+- ① RED_JUDGED_DROP: whole page silently skipped (judged 22 short, no warning)
+- ② RED_SILENT_SKIP: bare PASS printed after SKIP
+- ③ RED_DOUBLE_VERDICT: same check name both SKIP and PASS
+- ④ CAUSE_GAP: CAUSE decoupled from failures (page skip neither in CAUSE nor marked skipped)
+- ⑤ RED_FAIL_WITHOUT_DETAIL: failures[] non-empty but no detail line
+
+**P0-B false-green type**
+
+- ⑥ RED_BUDGET_OVERRUN: single-round budget overrun swallowed
+- ⑦ RED_EMPTY_SET: empty-set false green PASS(0 checks) rc=0
+- ⑧ FAIL_NAMED: failure without item name (merged into ⑤)
+
+**P0-C environment type**
+
+- ⑨ RED_LOCK_STALE_UNREMOVABLE: lock without liveness, unlink EPERM silently swallowed
+- ⑩ RED_FIXED_BUDGET: STABLE_BUDGET_MS hard-coded
+- ⑪ RED_GREEN_INVISIBLE: green round without polls/elapsed/CDP round-trip
+
+**P0-D infrastructure**
+
+- ⑫ `--json` evidence interface + mandatory pre-release run
+
+**P0-E counting semantics**
+
+- ⑬ RED_COUNT_DENOM: summary FAIL (n/m) numerator and denominator from different domains
+
+**Probe-level selftest**
+
+- ⑭ probe selftest must detect its own removal (M1 delete assignment / M2 delete fail line still green ⇒ red)
+
+### Progress (2026-12-01)
+
+| Status | Items |
+|---|---|
+| Done | ⑥ ⑩ ⑪ ⑬ (F2, `07ca430`, Lead accepted) |
+| In progress | ① ② ④ ⑤ (P0-A) |
+| Pending | ③ ⑦ ⑨ ⑫ ⑭ |
+
+### Source
+
+See `plugin-team/CRITERIA-DEFECTS-0.15.1.md` (13 items, commit `402cff9`);
+reverse evidence: `plugin-team/verification/F2-REVERSE-EVIDENCE-2026-12-01.md` (commit `27ac9ec`).
+
 ## 0.15.0 (2026-12-01, pending release)
 
 > **Pending release**: branch `p9/0.15.0` (= `p8/0.14.5-vendoring` merged with `p7/0.14.4-harness`) · rollback target v0.14.3 · npm publish waits for the 72h window (Thursday).
