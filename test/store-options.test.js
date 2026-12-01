@@ -76,3 +76,14 @@ test('d) readOnly + 库不存在：抛 LINE_DB_MISSING_READONLY，且不创建�
     assert.equal(existsSync(missing), false, '只读打开不存在的库不得创建文件')
   } finally { t.cleanup() }
 })
+
+// e) 对齐 b1-copy 的第 5 例（D599 建议「两处各有一套测试」收编为一套）：
+//    副本当年选了「自抛 SQLITE_READONLY_IN_MEMORY」，实测 node:sqlite 引擎层**自己就拒绝写入**
+//    ⇒ 不需要新错误码（也不需要动错误码表 / D1 门禁），只需把「不静默降级为可写」钉成断言。
+test('e) readOnly + :memory:：可打开，但写入必须抛错（引擎层拒绝，不静默降级为可写）', () => {
+  const store = new LineStore(':memory:', { readOnly: true })
+  try {
+    assert.equal(store.readOnly, true)
+    assert.throws(() => store.acquire({ agentId: 'agent-demo', line: 'frontend', sessionId: 's-3', instanceId: 'i-3', ttlMs: 30000 }))
+  } finally { store.close() }
+})
