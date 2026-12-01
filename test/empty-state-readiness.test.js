@@ -7,8 +7,10 @@ import { spawnSync } from 'node:child_process'
 
 // ============================================================================
 // C2（P3-C / 维7 等待谓词、维6 取样入口）判据：
-//   F1 数据端点慢但仍在预算内 -> 必须绿，且证明「真的等过」（polls>=1）
-//   F2 超预算 -> 必须红，且红在时序不红在内容（fail-closed：未就绪页面不判内容）
+//   F1 数据端点慢但仍在预算内 -> 必须绿，且证明「真的等过」（polls>=1）；输出必带 polls/avgRoundMs/cdpEstMs（⑪）
+//     N 实测注（Lead 2026-12-01 polls 新口径）：--inject=slow-data 全量注入时被延迟端点 N=10
+//     （qa 19:19 实测 calls=10；每轮真实成本 = pollMs 500ms + CDP 往返，负载吃的是 CDP 往返不是预算本身）
+//   F2 超预算 -> 必须红，且红在时序不红在内容（fail-closed：未就绪页面不判内容）；⑥：超支必须显式 BUDGET_OVERRUN ratio
 //   F3 无注入 -> 与现状等价：counts 三条并列断言（judged 对基线件 / PASS 行 = judged+preinstall+selftest / 无 FAIL）
 //
 // 注入只延迟**数据端点**（/api/live 等），静态资源照常 —— 全局延迟会让整页一起变慢，测不到就绪等待。
@@ -90,6 +92,34 @@ const REVERSE_MUTATIONS = {
       '          continue',
     ].join('\n'),
     to: '          // 反向 R-l3-3：超预算被静默放过（既不记时序，也不跳过内容判据）',
+  },
+  5: {
+    name: 'R-⑥ BUDGET_OVERRUN 行输出被删（超支不再可见）',
+    expect: 'F8 超支行断言失守（rc 仍 1 但 BUDGET_OVERRUN 行消失）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  console.log('EMPTY_STATE_BUDGET_OVERRUN: n=' + budgetOverrun.length + stateTag + (budgetOverrun.length ? '  ' + budgetOverrun.map((o) => o.where + ' waited=' + o.waitedMs + 'ms budget=' + o.budgetMs + 'ms ratio=' + o.ratio + '（UNRELIABLE，不得计 PASS）').join(' ｜ ') : '（无超支轮）'))",
+    to: "  console.log('（反向 R-⑥：BUDGET_OVERRUN 行输出已删）')",
+  },
+  6: {
+    name: 'R-⑩ env 读取退回硬编码（「读了变量没进判定」的形态）',
+    expect: 'F9 stableBudgetMs=1000 断言失守（日志行为不再跟 env）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "const STABLE_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_STABLE_BUDGET_MS || 4000)",
+    to: "const STABLE_BUDGET_MS = 4000",
+  },
+  7: {
+    name: 'R-⑪ 绿轮三字段被删（avgRoundMs/cdpEstMs 不再输出）',
+    expect: 'F1/F3 三字段断言失守（绿轮不可解释复现）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "' avgRoundMs=' + readyAvg + ' cdpEstMs=' + readyCdp + ' maxPolls='",
+    to: "' avgRoundMs=DELETED cdpEstMs=DELETED maxPolls='",
+  },
+  8: {
+    name: 'R-⑬ FAIL_COMPOSITION 单列行被删（分子分母对账不可见）',
+    expect: 'F4/F9 的 FAIL_COMPOSITION match 断言失守',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  console.log('FAIL_COMPOSITION: collect=' + collectFailures.length + ' selftest=' + selftestFailures.length + ' content=' + anyContent + '（⑬：collect/selftest 只进分子不进分母，单列可见）')",
+    to: "  console.log('（反向 R-⑬：FAIL_COMPOSITION 行已删）')",
   },
 }
 
@@ -186,9 +216,12 @@ test('F1 数据端点慢（2s）但仍在预算内 -> 必须绿，且证明真�
   const counts = parseCounts(output)
   assert.equal(counts.judged, BASELINE.judged, '注入慢数据不得让判据条数变化（少判=假绿）')
   assert.equal(failLineCount(output), 0, '绿轮不得出现任何 FAIL 行')
-  const wait = /EMPTY_STATE_READY_WAIT: calls=(\d+) polls=(\d+) maxWaitMs=(\d+)/.exec(output)
-  assert.ok(wait, '输出里必须有 EMPTY_STATE_READY_WAIT')
+  // ⑪：绿轮三字段 polls/avgRoundMs/cdpEstMs 必须存在（删任一即红，mode 7）
+  const wait = /EMPTY_STATE_READY_WAIT: calls=(\d+) polls=(\d+) maxWaitMs=(\d+) avgRoundMs=(\d+) cdpEstMs=(\d+) maxPolls=(\d+)/.exec(output)
+  assert.ok(wait, '输出里必须有 EMPTY_STATE_READY_WAIT 且带 polls/avgRoundMs/cdpEstMs/maxPolls 六字段（⑪ 绿轮可解释）\n' + output.slice(-1200))
   assert.ok(Number(wait[2]) >= 1, 'polls>=1 才证明这次真的等过；polls=0 说明注入没生效或等待被别处吸收（waited=0 只代表没有超时项）')
+  assert.ok(Number(wait[3]) > 0, 'maxWaitMs>0：慢数据注入下必须真的等过（waited 全 0 = 注入被吸收）')
+  assert.ok(Number(wait[6]) >= 1, 'maxPolls=ceil(budget/pollMs) 必须 >=1（F2 polls 新口径上限显式输出）')
   assert.match(output, /EMPTY_STATE_READINESS: waited=0/, '预算内不得出现时序未就绪')
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/, '绿轮的归因必须是 none')
 })
@@ -214,6 +247,14 @@ test('F2 超预算 -> 必须红，且红在时序不红在内容（内容 FAIL �
   const counts = parseCounts(output)
   assert.ok(counts.judged > 0, '必须有页面真的被判过（judged>0），否则「跳过」就是遮羞布')
   assert.match(output, /EMPTY_STATE: FAIL-TIMING/, '汇总行必须能与内容 FAIL 区分（FAIL-TIMING）')
+  // ⑥：本场景 delay=5000 budget=1200 ⇒ 单轮 waited≈5s 超支 ratio≈4x —— 必须显式 BUDGET_OVERRUN 行（带 ratio 与 polls/maxWaitMs）
+  const bo = /EMPTY_STATE_BUDGET_OVERRUN: n=(\d+) polls=(\d+) maxWaitMs=(\d+)/.exec(output)
+  assert.ok(bo, '超支必须显式输出 EMPTY_STATE_BUDGET_OVERRUN 行（⑥，带 polls/maxWaitMs 区分 8/30 轮态）\n' + output.slice(-900))
+  assert.ok(Number(bo[1]) >= 1, 'BUDGET_OVERRUN n>=1（本场景必有超支轮）')
+  // ratio 只从 BO 行内取（页面 data-gap-ratio 的 ratio=0.88 等不得误抓——第一次跑抓到了缺口率）
+  const boLine = output.split('\n').find((l) => l.startsWith('EMPTY_STATE_BUDGET_OVERRUN')) || ''
+  const ratio = /ratio=(\d+\.\d+)/.exec(boLine)
+  assert.ok(ratio && Number(ratio[1]) > 1.0, 'ratio=waited/budget 必须 >1.0（实际 ' + (ratio ? ratio[1] : '缺失') + '；qa 形态 2.7 不得再被吞）')
 })
 
 test('F3 无注入 -> 与现状等价（counts 三条并列断言，基线来自基线件）', { timeout: 300_000 }, () => {
@@ -229,15 +270,34 @@ test('F3 无注入 -> 与现状等价（counts 三条并列断言，基线来自
   assert.equal(failLineCount(output), 0, '绿轮不得出现任何 FAIL 行')
   assert.match(output, /EMPTY_STATE_READINESS: waited=0/)
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/)
+  // ⑪：绿轮三字段（F3 无注入也必须可解释——删 avgRoundMs/cdpEstMs 任一即红，mode 7）
+  assert.match(output, /EMPTY_STATE_READY_WAIT: .*avgRoundMs=\d+ cdpEstMs=\d+ maxPolls=\d+/, '绿轮必须输出 polls/avgRoundMs/cdpEstMs/maxPolls（⑪ 绿轮不可解释=今天七版根因的根源）')
+  assert.match(output, /EMPTY_STATE_STABLE: stableBudgetMs=\d+ loadavg=/, '⑩：稳定预算与 loadavg 必须同记录（绿轮可解释）')
   // 反遮蔽（lead 12:42 护栏④b）：跳过只能发生在真超时；绿轮若出现 TIMING_SKIPPED 就说明闸门在乱跳过。
   assert.doesNotMatch(output, /EMPTY_STATE_TIMING_SKIPPED/, '绿轮不得出现 TIMING_SKIPPED（否则「未就绪跳过」成了常开遮羞布）')
 })
 test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据），且 red 因写明 renders/nodes', { timeout: 300_000 }, () => {
-  const { status, output } = runCheck(['--inject=unstable-collect'])
+  // ⑩：STABLE_BUDGET env 可配（默认 4000 保留）——本测试用小预算加速重试轮（每页 3 attempt）
+  const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红（非空即返回 = 假绿）\n' + output.slice(-2000))
-  assert.match(output, /FAIL COLLECT .* 未稳定（renders=\d+, nodes=\d+\/\d+）/, '判定行必须写清 renders 与 nodes 序列，不能只说「未稳定」')
+  assert.match(output, /FAIL COLLECT .* 未稳定（renders=\d+, nodes=[\d\/]+）/, '判定行必须写清 renders 与 nodes 序列，不能只说「未稳定」（⑩ 窗修复后 renders 可为多帧）')
   const collectFails = (output.match(/^FAIL COLLECT .* 未稳定/gm) || []).length
   assert.equal(collectFails, 5, '5 个页面都必须报「未稳定」，不能只报一次就放过')
+  // ⑩②：重试日志必须可见（单次抖动不该等于这一页不存在——3 attempt 内重导航）
+  const retries = (output.match(/INFO COLLECT .* unstable 重试 attempt=\d+\/3/gm) || []).length
+  assert.ok(retries >= 1, 'unstable 必须先重试再判死（INFO attempt 日志 >=1；反向 mode 6 删重试后此断言红）')
+  // ⑩③：跳页独立信号 PAGES_SKIPPED（带 polls/maxWaitMs 区分 8/30 轮态）；unstable-collect 的翻转有概然性——
+  // 重试 3 次内某次恰好两帧相同则该页稳定照判（⑩②正是这个价值），故 collect 页数不硬断言 5，但必须与 PAGES_SKIPPED 对账
+  const collectFails2 = (output.match(/^FAIL COLLECT .* 未稳定/gm) || []).length
+  assert.ok(collectFails2 >= 1, 'unstable-collect 下至少 1 页 collect 红')
+  const ps = /EMPTY_STATE_PAGES_SKIPPED: n=(\d+) polls=\d+ maxWaitMs=\d+ pages=/.exec(output)
+  assert.ok(ps, '跳页必须显式 PAGES_SKIPPED 行（带 polls/maxWaitMs 区分 8/30 轮态）')
+  assert.equal(Number(ps[1]), collectFails2, 'PAGES_SKIPPED n 必须与 collect 红页数对账（' + ps[1] + ' vs ' + collectFails2 + '）')
+  // ⑬：分子分母拆域——汇总行分子（content 域）不得大于分母 checks（qa 实测 7/4 形态必须消失；反向 mode 8 回退后复现即红）
+  assert.match(output, /FAIL_COMPOSITION: collect=\d+ selftest=\d+ content=\d+/, 'FAIL_COMPOSITION 必须把 collect 单列（⑬）')
+  const mm = /EMPTY_STATE: FAIL \(content (\d+)\/(\d+)\)/.exec(output)
+  if (mm) assert.ok(Number(mm[1]) <= Number(mm[2]), '⑬：分子（content 域）不得大于分母 checks（旧混域形态 qa 的 7/4 必须消失）：' + mm[0])
+  assert.doesNotMatch(output, /EMPTY_STATE: FAIL \(\d+\/\d+\)/, '裸 n/m 旧汇总形态必须消失（⑬：分子分母不同域，必须带域标签）')
   const counts = parseCounts(output)
   assert.doesNotMatch(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '不稳定是取样问题，不是时序未就绪（CAUSE 不得写 timing 蒙过去）')
   assert.doesNotMatch(output, /EMPTY_STATE: PASS/, '不稳定轮不得出现 PASS 汇总行')
@@ -278,4 +338,36 @@ test('F7 反遮蔽（负载形状）：超预算轮内注入真实内容缺陷 -
   assert.ok(pg.skippedViews.indexOf('member') < 0, 'member 不得出现在时序跳过清单里：' + pg.skippedViews)
   const memberFails = contentFailLines(output).filter((l) => l.indexOf('member') >= 0)
   assert.ok(memberFails.length > 0, 'member 的真实内容违约必须红成内容 FAIL 行（红在内容，不止靠时序红）：\n' + contentFailLines(output).join('\n'))
+  // ⑪：注入类检查必备 DEFECT-DIAG（armed/skip/fired 三数并存——上一会话 armed:0 正是注入字符串语法断裂）
+  const diag = /INFO DEFECT-DIAG member (\{[^\n]+\})/.exec(output)
+  assert.ok(diag, '注入类检查必须输出 DEFECT-DIAG 行（⑪ 标准化）\n' + output.slice(-900))
+  const dg = JSON.parse(diag[1])
+  assert.equal(dg.armed, 1, '注入必须已注册（armed=1）')
+  assert.equal(dg.fired, 1, '删除必须已执行（fired=1；归一化修复前 fired=0 是 F7 未咬合根因）')
+  // ⑥：超支轮里 BUDGET_OVERRUN 行与 member 内容 FAIL 必须并存（超支归超支，违约归违约，互不吞）
+  assert.match(output, /EMPTY_STATE_BUDGET_OVERRUN: n=\d+ polls=\d+ maxWaitMs=\d+/, '⑥ 超支行在负载形状轮必须存在')
+})
+
+test('F8 ⑥ 单轮超预算 -> 超支必须显式 BUDGET_OVERRUN（ratio>1.0，UNRELIABLE 不得计 PASS）', { timeout: 300_000 }, () => {
+  // qa 19:19 实测形态：budget=1500 下 maxWaitMs=4009（2.7 倍）仍 PASS(114) —— 超支被吞。
+  // 修后：budget 调小到比单轮耗时小（1200 < 500ms sleep + 2s 延迟 ⇒ 每轮必然超支），BUDGET_OVERRUN 必须显式，rc 必须 1。
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=2000', '--slow-only=/api/team-metrics'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
+  assert.equal(status, 1, '超支轮 rc 必须 1（UNRELIABLE 整轮不得计 PASS）\n' + output.slice(-2000))
+  const bo = /EMPTY_STATE_BUDGET_OVERRUN: n=(\d+) polls=(\d+) maxWaitMs=(\d+)/.exec(output)
+  assert.ok(bo, '超支必须显式 EMPTY_STATE_BUDGET_OVERRUN 行（带 polls/maxWaitMs——同一份日志区分 8 轮态 polls≈32 与 30 轮态 polls≈57）\n' + output.slice(-900))
+  assert.ok(Number(bo[1]) >= 1, 'BUDGET_OVERRUN n>=1：budget=1200 下 delay=2000 的等待轮必然超支')
+  // ratio 只从 BO 行内取（页面 data-gap-ratio 不得误抓）
+  const boLine = output.split('\n').find((l) => l.startsWith('EMPTY_STATE_BUDGET_OVERRUN')) || ''
+  const ratio = /ratio=(\d+\.\d+)/.exec(boLine)
+  assert.ok(ratio && Number(ratio[1]) > 1.0, 'ratio=waited/budget 必须 >1.0（实际 ' + (ratio ? ratio[1] : '缺失') + '；qa 形态 2.7 不得再被吞）')
+})
+
+test('F9 ⑩ unstable 重试 + PAGES_SKIPPED + ⑬ 分域汇总（四条独立反向的⑩⑬正向面）', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
+  assert.equal(status, 1, '不稳定必须红')
+  // ⑩①：env 可配真实生效（stableBudgetMs 必须等于注入值 1000，不是默认 4000）
+  assert.match(output, /EMPTY_STATE_STABLE: stableBudgetMs=1000 loadavg=/, '⑩① env 覆盖必须生效并留痕（stableBudgetMs=1000）')
+  const retries = (output.match(/INFO COLLECT .* unstable 重试 attempt=\d+\/3/gm) || []).length
+  assert.ok(retries >= 5, '每页都应先重试再判死（attempt 日志 >=5 = 5 页 × 至少 1 次重试；反向 mode 6 后此断言红）')
+  assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=5 polls=\d+ maxWaitMs=\d+ pages=/, '⑩③ PAGES_SKIPPED 行（带 polls/maxWaitMs）')
 })

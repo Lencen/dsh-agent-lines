@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, loadavg } from 'node:os'
 import { join, resolve, basename } from 'node:path'
 import { LineStore } from '../lib/store.js'
 import { startBoardServer } from '../lib/board-server.js'
@@ -97,7 +97,7 @@ if (fileArg) {
   const src = readFileSync(absFile, 'utf8')
   const hits = (src.match(/暂无数据|敬请期待|数据同步中/g) || []).length
   console.log('FILE_CHECK ' + absFile + '  bytes=' + Buffer.byteLength(src) + '  禁用词=' + hits)
-  if (hits > 0) { console.log('EMPTY_STATE: FAIL (1/1)'); process.exit(1) }
+  if (hits > 0) { console.log('EMPTY_STATE: FAIL (content 1/1)'); process.exit(1) }
   console.log('EMPTY_STATE: PASS (1 checks)  judged=1  skipped=0  total=1')
   process.exit(0)
 }
@@ -276,14 +276,13 @@ const port = await (async () => {
 })()
 
 const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});var vis=s.getClientRects().length>0&&getComputedStyle(s).display!=='none'&&getComputedStyle(s).visibility!=='hidden';return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||'',show:s.getAttribute('data-gap-show'),ratio:s.getAttribute('data-gap-ratio'),thr3:s.getAttribute('data-gap-threshold3'),thr50:s.getAttribute('data-gap-threshold50'),hidden:!!s.hidden,visible:!!vis})})()"
-const failures = []
 const skips = []
 let checks = 0
-const check = (name, pass, detail) => { checks += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+const check = (name, pass, detail) => { checks += 1; if (!pass) contentFailures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const skip = (name, why) => { skips.push(name + '（' + why + '）'); console.log('SKIP ' + name + '  ' + why) }
 // v1.6 预置项：只记录/打印，不计入 judged（Lead 03:50：不得计入「已判」条文数）
 let preinstallCount = 0
-const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) contentFailures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // Lead 04:07：慢 != 错。就绪等待必须是「谓词 + 明确预算」，超时按「数据未在预算内就绪（时序）」单独归因，
@@ -296,26 +295,42 @@ const readinessTimeout = []
 const timingSkipped = []
 // 真的等过没有：waited 语义是「未就绪项数」，不能拿来证明「等过」；
 // 这里单独记 calls/polls（polls = 首轮之外实际轮询次数），C2-a 断言 polls>=1。
-const readyStats = { calls: 0, polls: 0, maxWaitMs: 0 }
+const readyStats = { calls: 0, polls: 0, maxWaitMs: 0, roundsMs: [] }
+// ⑬ RED_COUNT_DENOM：单 failures 数组把 content/collect/selftest 三域混在一起（分子分母不同域）⇒ 拆三域
+const contentFailures = []
+const collectFailures = []
+const selftestFailures = []
+// ⑥ RED_BUDGET_OVERRUN：单轮 waited > budget ⇒ 超支显式登记（UNRELIABLE，整轮不得 PASS）
+const budgetOverrun = []
+// ⑩③ unstable 最终未稳定被跳过的页：独立信号 PAGES_SKIPPED（并入 RED_JUDGED_DROP 观测）
+const unstableSkipped = []
+// ⑩ RED_FIXED_BUDGET：STABLE_BUDGET_MS 硬编码 → env 可配（**默认 4000 保留**，Lead 19:20 令），与 loadavg 同记录
+const STABLE_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_STABLE_BUDGET_MS || 4000)
 async function waitForExpr(evaluateFn, expression, predicate, budgetMs = READY_BUDGET_MS) {
   const started = Date.now()
   let last = null
   readyStats.calls += 1
   let round = 0
-  while (Date.now() - started <= budgetMs) {
+  // F2 polls 新口径（Lead 2026-12-01 定论）：真实成本 = polls × (pollMs + CDP 往返)，负载吃的是 CDP 往返不是预算本身。
+  // 轮询上限 MAX_POLLS = ceil(budget / pollMs) 为主约束；wall-clock 作辅（两上限任一触顶即停）。
+  // 8 轮态（低负载，单次 ~8×500ms 就绪）与 30 轮态（高负载，polls 打满上限）由行级 polls/maxWaitMs 显式区分（Lead 19:21 令）。
+  const MAX_POLLS = Math.max(1, Math.ceil(budgetMs / READY_POLL_MS))
+  while (round < MAX_POLLS && Date.now() - started <= budgetMs) {
+    const roundStart = Date.now()
     if (round > 0) readyStats.polls += 1
     round += 1
     try { last = JSON.parse(String(await evaluateFn(expression))) } catch { last = null }
+    readyStats.roundsMs.push(Date.now() - roundStart)
     if (last && predicate(last)) {
       const waitedMs = Date.now() - started
       if (waitedMs > readyStats.maxWaitMs) readyStats.maxWaitMs = waitedMs
-      return { ok: true, value: last, waitedMs }
+      return { ok: true, value: last, waitedMs, polls: readyStats.polls, overrun: waitedMs > budgetMs }
     }
     await sleep(READY_POLL_MS)
   }
   const waitedMs = Date.now() - started
   if (waitedMs > readyStats.maxWaitMs) readyStats.maxWaitMs = waitedMs
-  return { ok: false, value: last, waitedMs }
+  return { ok: false, value: last, waitedMs, polls: readyStats.polls, overrun: waitedMs > budgetMs, pollsExhausted: round >= MAX_POLLS }
 }
 
 const COLLECT = [
@@ -428,7 +443,7 @@ try {
   }
   // Lead 0.15.1 ③：页面级内容缺陷注入（与 --inject=slow-data 共存：只命中路径前缀匹配的那一页）
   if (withDefect) {
-    const defect = '(function(){var P=' + JSON.stringify(withDefect.pathPrefix) + ',AT=' + withDefect.atMs + ';window.__DEFECT_ARMED=(window.__DEFECT_ARMED||0)+1;window.__DEFECT_URL=location.pathname+location.search;var HERE=(location.pathname+location.search).replace(/^\/+,'/');if(HERE.indexOf(P)!==0){window.__DEFECT_SKIP=(window.__DEFECT_SKIP||0)+1;return}function boot(){setTimeout(function(){var all=Array.prototype.slice.call(document.querySelectorAll("[data-block]"));window.__DEFECT_TOTAL=all.length;window.__DEFECT_LAST=all.length?all[all.length-1].getAttribute("data-block"):null;if(all.length){all[all.length-1].remove()}window.__DEFECT_FIRED=(window.__DEFECT_FIRED||0)+1},AT)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
+    const defect = '(function(){var P=' + JSON.stringify(withDefect.pathPrefix) + ',AT=' + withDefect.atMs + ';window.__DEFECT_ARMED=(window.__DEFECT_ARMED||0)+1;window.__DEFECT_URL=location.pathname+location.search;var HERE=(location.pathname+location.search);while(HERE.charCodeAt(1)===47){HERE=HERE.slice(1)};if(HERE.indexOf(P)!==0){window.__DEFECT_SKIP=(window.__DEFECT_SKIP||0)+1;return}function boot(){setTimeout(function(){var all=Array.prototype.slice.call(document.querySelectorAll("[data-block]"));window.__DEFECT_TOTAL=all.length;window.__DEFECT_LAST=all.length?all[all.length-1].getAttribute("data-block"):null;if(all.length){all[all.length-1].remove()}window.__DEFECT_FIRED=(window.__DEFECT_FIRED||0)+1},AT)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
     await send('Page.addScriptToEvaluateOnNewDocument', { source: defect })
     console.log('INFO with-defect path-prefix=' + withDefect.pathPrefix + ' at-ms=' + withDefect.atMs + '（到点删末位 1 个 [data-block] 容器；内容判据必须咬住）')
   }
@@ -484,6 +499,8 @@ try {
         const needSeen = slowOnly ? 'false' : 'true'
         const dataReadyExpr = '(function(){var s=window.__SLOW_DATA;var seen=s?s.seen:0;var pend=s?s.pending:0;var gap=!!(document.body&&document.body.getAttribute("data-gap-ready")==="1");var needSeen=' + needSeen + ';return JSON.stringify({seen:seen,pending:pend,gap:gap,ok:gap&&pend===0&&(!needSeen||seen>0)})})()'
         const dataReady = await waitForExpr(evaluate, dataReadyExpr, (x) => x && x.ok === true)
+        // ⑥ RED_BUDGET_OVERRUN：单轮 waited > budget ⇒ 超支显式登记（无论成败；UNRELIABLE，整轮不得 PASS）
+        if (dataReady.overrun) budgetOverrun.push({ where: 'COLLECT ' + path + ' 就绪闸门', waitedMs: dataReady.waitedMs, budgetMs: READY_BUDGET_MS, ratio: (dataReady.waitedMs / READY_BUDGET_MS).toFixed(3), polls: dataReady.polls })
         if (!dataReady.ok) {
           // fail-closed：时序未就绪 -> 本页内容判据**不判**（把「没等到」判成「内容违约」是最坏的假红）；
           // 但必须让整轮红（rc=1），否则「超预算」会被静默放过 —— 红在时序，不红在内容。
@@ -534,12 +551,14 @@ try {
       let prevSig = JSON.stringify(nodes)
       const rendersSeen = [nodes.length]
       const st0 = Date.now()
-      const STABLE_BUDGET_MS = 4000
+      const stableLoad0 = loadavg()[0]
       while (Date.now() - st0 <= STABLE_BUDGET_MS) {
         if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break
         await sleep(250)
-        nodes = JSON.parse(String(await evaluate(COLLECT)))
+        // ⑩ 修复：prevSig 必须先记「上一帧」再取新帧（原循环尾把 prevSig 更新为当前帧，
+        // 第二轮起 break 条件 nodes===prevSig 恒真 -> 稳定窗永远只跑 2 帧，env 预算无从体现行为）
         prevSig = JSON.stringify(nodes)
+        nodes = JSON.parse(String(await evaluate(COLLECT)))
         rendersSeen.push(nodes.length)
         if (injectArg === 'slow-data' && await lateDataAbort('稳定窗内')) continue attemptLoop
       }
@@ -547,7 +566,14 @@ try {
       if (injectArg === 'slow-data' && await lateDataAbort('定论前')) continue attemptLoop
       const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]
       if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }
-      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }
+      if (nodes.length > 0) {
+        // ⑩②unstable 重试（release 修法 2）：单次抖动不该等于「这一页不存在」——attemptLoop 内重导航，最多 3 次
+        if (attempt < 2) {
+          console.log('INFO COLLECT ' + path + ' unstable 重试 attempt=' + (attempt + 1) + '/3（renders=' + rendersSeen.length + ' nodes=' + rendersSeen.join('/') + ' loadavg=' + stableLoad0.toFixed(2) + '）')
+          continue attemptLoop
+        }
+        return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }
+      }
     }
     return { nodes: [], early: 0, settled: 0, elapsedMs: 0 }
   }
@@ -556,7 +582,7 @@ try {
   console.log('事实源 criteria/empty-state-blocks.json md5=' + BLOCKS_MD5 + '（所有者=QA，本仓原样副本）')
   console.log('事实源 criteria/empty-state-reasons.json md5=' + createHash('md5').update(reasonsRaw).digest('hex') + '（所有者=QA，词表 6 词）')
 
-  if (want('E1.2')) { if (!runSelftest()) failures.push('E1.2 selftest') }
+  if (want('E1.2')) { if (!runSelftest()) selftestFailures.push('E1.2 selftest') }
 
   if (want('E1.1')) {
     // 词表对账：board2-gap.js 内嵌的 REASONS / Dn 映射必须与 reasons.json 一致（唯一事实源原则 R7）
@@ -596,7 +622,8 @@ try {
     if (pageSample.unstable) {
       const seen = (pageSample.nodesSeen || []).join('/')
       console.log('FAIL COLLECT ' + p.page + ' 未稳定（renders=' + (pageSample.nodesSeen || []).length + ', nodes=' + seen + '）—— 不稳定不得返回半截节点')
-      failures.push('COLLECT ' + p.page + ' 未稳定')
+      collectFailures.push('COLLECT ' + p.page + ' 未稳定（⑩②重试 3 次后仍未稳定）')
+      unstableSkipped.push(p.page)
       continue
     }
     const nodes = pageSample.nodes
@@ -650,7 +677,7 @@ try {
     }
     if (want('E4')) {
       // v1.4 ③：E4 是 E1.1 的补充防线，必须「实跑」而非「声明」——E1.1 未跑或红，E4 记未覆盖，不记 PASS
-      const e11Red = failures.filter((x) => String(x).startsWith('E1.1')).length
+      const e11Red = contentFailures.filter((x) => String(x).startsWith('E1.1')).length
       if (!want('E1.1')) {
         skip('E4 ' + p.page + ' 禁用词零命中（运行时）', '未覆盖：E1.1 未实跑（--only 未含 E1.1）')
       } else if (e11Red > 0) {
@@ -717,6 +744,7 @@ try {
         vocabReady = await waitForExpr(evaluate, liveExpr, (x) => x && x.ok === true && x.state === 'loaded')
         live = vocabReady.value || live
       }
+      if (vocabReady.overrun) budgetOverrun.push({ where: 'E1.1c ' + p.page + ' 词表等待', waitedMs: vocabReady.waitedMs, budgetMs: READY_BUDGET_MS, ratio: (vocabReady.waitedMs / READY_BUDGET_MS).toFixed(3), polls: vocabReady.polls })
       if (!vocabReady.ok) readinessTimeout.push('E1.1c ' + p.page + ' 词表未在 ' + READY_BUDGET_MS + 'ms 预算内就绪')
       const fileKinds = {}; for (const k of Object.keys(REASON_MAP)) if (REASON_MAP[k] && REASON_MAP[k].suffix) fileKinds[k] = REASON_MAP[k].suffix
       const vocabOk = !!live.ok && live.state === 'loaded' && JSON.stringify(live.reasons) === JSON.stringify(REASONS) &&
@@ -782,6 +810,7 @@ try {
         // E6.2 就绪前置（Lead 04:07 第 2/3 步）：先等 BD2Gap 就绪且目标 KPI 不再是「未接入」，再判内容
         const readyExpr = 'JSON.stringify({state:(window.BD2Gap&&window.BD2Gap.reasonsFileState)?window.BD2Gap.reasonsFileState():"missing",bad:(' + JSON.stringify(COUNT_IDS) + ').filter(function(id){var el=document.getElementById(id);if(!el)return false;var t=(el.textContent||"").replace(/\\s+/g," ").trim();return /未采集|未接入/.test(t)})})'
         const e62Ready = await waitForExpr(evaluate, readyExpr, (x) => x && x.state === 'loaded' && (x.bad || []).length === 0)
+        if (e62Ready.overrun) budgetOverrun.push({ where: 'E6.2 ' + p.page + ' 计数等待', waitedMs: e62Ready.waitedMs, budgetMs: READY_BUDGET_MS, ratio: (e62Ready.waitedMs / READY_BUDGET_MS).toFixed(3), polls: e62Ready.polls })
         if (!e62Ready.ok) readinessTimeout.push('E6.2 ' + p.page + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪')
         const cnt = JSON.parse(String(await evaluate(cntExpr)))
         const presentBad = Object.keys(cnt).filter((id) => !/\d/.test(cnt[id]) || /未采集|未接入/.test(cnt[id]))
@@ -824,7 +853,7 @@ try {
     }
   }
 
-  const e11RedFinal = failures.filter((x) => String(x).startsWith('E1.1')).length
+  const e11RedFinal = contentFailures.filter((x) => String(x).startsWith('E1.1')).length
   if (want('E4') && (!want('E1.1') || e11RedFinal > 0)) {
     skip('E4 源码禁用词零命中', (!want('E1.1') ? '未覆盖：E1.1 未实跑' : '未覆盖：E1.1 红 ' + e11RedFinal + ' 条'))
   } else if (want('E4')) {
@@ -881,13 +910,26 @@ try {
   // 尾行三数分离：judged=已判条文（19 条口径）；preinstall=v1.6 预置（不计入 judged）；skipped=未接线/需注入
   // 三种结局必须可区分：内容违约 / 只有时序违约（fail-closed，不判内容）/ 全绿。
   // 时序违约单独写成 FAIL-TIMING：仍是 rc=1，但读的人不会把它当内容违约。
-  const summaryLabel = failures.length > 0 ? 'FAIL (' + failures.length + '/' + checks + ')'
-    : readinessTimeout.length > 0 ? 'FAIL-TIMING (' + checks + ' checks)' : 'PASS (' + checks + ' checks)'
+  // ⑬ RED_COUNT_DENOM：分子分母不同域（旧 failures 混 content/collect/selftest，checks 只算内容格）⇒ 拆两行，各数各的域
+  const anyContent = contentFailures.length
+  const anyCollect = collectFailures.length + selftestFailures.length
+  const summaryLabel = anyContent > 0 ? 'FAIL (content ' + anyContent + '/' + checks + ')'
+    : anyCollect > 0 ? 'FAIL (collect ' + collectFailures.length + ' selftest ' + selftestFailures.length + ')'
+      : readinessTimeout.length > 0 ? 'FAIL-TIMING (' + checks + ' checks)' : 'PASS (' + checks + ' checks)'
   console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
+  console.log('FAIL_COMPOSITION: collect=' + collectFailures.length + ' selftest=' + selftestFailures.length + ' content=' + anyContent + '（⑬：collect/selftest 只进分子不进分母，单列可见）')
   // Lead 04:07：时序类未就绪单独一行汇总，与内容违约分开读（0 才代表这轮没有「等不到」）
   console.log('EMPTY_STATE_READINESS: waited=' + readinessTimeout.length + '  ' + (readinessTimeout.length ? readinessTimeout.join(' ｜ ') : '（无未就绪项）'))
-  console.log('EMPTY_STATE_READY_WAIT: calls=' + readyStats.calls + ' polls=' + readyStats.polls + ' maxWaitMs=' + readyStats.maxWaitMs + '（polls>=1 才证明这次真的等过，不是本来就快）')
+  const readyAvg = readyStats.roundsMs.length ? Math.round(readyStats.roundsMs.reduce((a, b) => a + b, 0) / readyStats.roundsMs.length) : 0
+  const readyCdp = Math.max(0, readyAvg - READY_POLL_MS)
+  // ⑪ RED_GREEN_INVISIBLE：绿轮也必须能看到 polls/每轮均耗时/CDP 往返估算（avgRoundMs/cdpEstMs/maxPolls 三字段，test 断言删任一即红）
+  console.log('EMPTY_STATE_READY_WAIT: calls=' + readyStats.calls + ' polls=' + readyStats.polls + ' maxWaitMs=' + readyStats.maxWaitMs + ' avgRoundMs=' + readyAvg + ' cdpEstMs=' + readyCdp + ' maxPolls=' + Math.max(1, Math.ceil(READY_BUDGET_MS / READY_POLL_MS)) + '（F2 polls 新口径：真实成本=polls×(pollMs+CDP往返)；cdpEstMs=avgRoundMs-pollMs）')
+  console.log('EMPTY_STATE_STABLE: stableBudgetMs=' + STABLE_BUDGET_MS + ' loadavg=' + loadavg().map((v) => v.toFixed(2)).join(',') + '（⑩：稳定预算与负载同记录，绿轮可解释）')
   if (timingSkipped.length > 0) console.log('EMPTY_STATE_TIMING_SKIPPED: pages=' + timingSkipped.length + '  ' + timingSkipped.join(' ｜ ') + '（这些页面因未就绪不判内容：红在时序，不红在内容）')
+  // ⑥：超支行带整轮 polls/maxWaitMs —— 同一份日志区分 8 轮态（polls≈32）与 30 轮态（polls≈57）（Lead 19:21 令）
+  const stateTag = ' polls=' + readyStats.polls + ' maxWaitMs=' + readyStats.maxWaitMs
+  console.log('EMPTY_STATE_BUDGET_OVERRUN: n=' + budgetOverrun.length + stateTag + (budgetOverrun.length ? '  ' + budgetOverrun.map((o) => o.where + ' waited=' + o.waitedMs + 'ms budget=' + o.budgetMs + 'ms ratio=' + o.ratio + '（UNRELIABLE，不得计 PASS）').join(' ｜ ') : '（无超支轮）'))
+  if (unstableSkipped.length > 0) console.log('EMPTY_STATE_PAGES_SKIPPED: n=' + unstableSkipped.length + stateTag + ' pages=' + unstableSkipped.join(',') + ' 因=unstable（⑩③：跳页独立信号，并入 RED_JUDGED_DROP 观测）')
   // 显式分项：8 条 selftest PASS 与正式判据 PASS 打在同一串、只靠前缀区分 = 隐藏变量；
   // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
   const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
@@ -898,19 +940,20 @@ try {
   // 归因（结构化，不靠人读 detail 猜）：timing=有时序未就绪；words=词表/标签类；content=内容违约；none=无红。
   const CAUSE_VALUES = ['none', 'timing', 'words', 'content']
   const cause0 = readinessTimeout.length > 0 ? 'timing'
-    : failures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
-      : failures.length > 0 ? 'content' : 'none'
+    : contentFailures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
+      : contentFailures.length > 0 ? 'content' : 'none'
   const cause = cause0
   // Lead 12:42 批准的四值域：在代码里枚举 + 输出前校验，未知值 fail-closed（不静默打新词）。
   if (!CAUSE_VALUES.includes(cause)) {
     console.log('FAIL EMPTY_STATE_READINESS_CAUSE 值不在值域: ' + cause + '（允许 ' + CAUSE_VALUES.join('|') + '）')
-    failures.push('READINESS_CAUSE 值域外: ' + cause)
+    contentFailures.push('READINESS_CAUSE 值域外: ' + cause)
   }
   console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
   if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
-  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
+  if (jsonOut) console.log(JSON.stringify({ checks, contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
-  process.exitCode = (failures.length > 0 || readinessTimeout.length > 0) ? 1 : 0
+  // ⑥：超支轮也算红（UNRELIABLE 整轮不得 PASS——含超支后 predicate 才真的场景）。
+  process.exitCode = (contentFailures.length + collectFailures.length + selftestFailures.length > 0 || budgetOverrun.length > 0 || readinessTimeout.length > 0) ? 1 : 0
 } finally {
   console.log('GATE-END ' + process.pid)
   try { if (ws) ws.close() } catch {}
