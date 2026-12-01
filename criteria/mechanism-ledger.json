@@ -140,7 +140,7 @@
       "reverse": [
         {
           "case": "白名单原因改成非白名单 -> 实测 FAIL (10/108)",
-          "evidence": "/home/xiaoqi/DSH使用/plugin-team/reviews/2026-11-27-REVERSE-EVIDENCE-0.14.3.md"
+          "evidence": "docs/reverse-evidence/2026-11-27-REVERSE-EVIDENCE-0.14.3.md"
         }
       ]
     },

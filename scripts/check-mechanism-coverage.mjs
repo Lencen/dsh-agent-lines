@@ -70,7 +70,7 @@ guardArgs({
     '--json': '只输出机器可读 JSON（verdict/red/baseline）',
     '--report': '打印报告，始终 rc=0',
     '--check': '打印报告，有红 rc=1（不带 --baseline 时的现状语义）',
-    '--selftest': '变异自检 N1–N4：mkdtemp 副本造缺陷，逐项断言检查器咬住（4/4 才 PASS）',
+    '--selftest': '变异自检 N1–N5：mkdtemp 副本造缺陷，逐项断言检查器咬住（5/5 才 PASS）',
   },
 })
 
@@ -97,6 +97,32 @@ for (let i = 0; i < args.length; i += 1) {
 if (baselinePath && baselineWritePath) usageError('参数错误：--baseline 与 --baseline-write 不能同时使用')
 // 仓库根统一转绝对路径：否则 --repo . 时文件路径不带前导 /，R3 的 lib/web 判定会整体失配
 const repo = resolve(repoArg)
+
+// ---------- 成对断言：随包 criteria/ 与门禁脚本同批（D582 代决 ③） ----------
+// 依赖关系：criteria/ 随包（package.json files 含 "criteria"）时，包内必须同时具备
+//   (a) 判据数据 4 件：empty-state-blocks.json / empty-state-reasons.json / mechanism-baseline.tsv / mechanism-ledger.json
+//   (b) 门禁脚本 8 件：scripts/check-*.mjs
+// 缺一即「包内判据无执行者」或「执行者无判据」⇒ BLOCKED(fail-closed)，不是 RED：
+//   本检查器只在**仓库态**下可判（包内没有 .git / test），故 rc=4 + 机器可读行 CHECK_NEEDS_REPO。
+//   依据 D429：rc=4 不计入 red 计数（四态分列），因此这里在 judge() 之前返回。
+{
+  const criteriaDir = join(repo, 'criteria')
+  const scriptsDir = join(repo, 'scripts')
+  const listIf = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name) : [])
+  const criteriaFiles = listIf(criteriaDir)
+  const checkScripts = listIf(scriptsDir).filter(n => /^check-.*\.mjs$/.test(n))
+  const EXPECT_CRITERIA = 4
+  const EXPECT_SCRIPTS = 8
+  if (criteriaFiles.length !== EXPECT_CRITERIA || checkScripts.length !== EXPECT_SCRIPTS) {
+    console.error('BLOCKED CHECK_NEEDS_REPO reason=CRITERIA_SCRIPTS_MISMATCH criteria_files=' + criteriaFiles.length + '/' + EXPECT_CRITERIA + ' check_scripts=' + checkScripts.length + '/' + EXPECT_SCRIPTS)
+    process.exit(EXIT_DATA)
+  }
+  // --json 模式下 stdout 必须是**纯 JSON**（N4 自检要 JSON.parse）；其余模式走 stdout，
+  // 且必须在任何判定输出**之前**打印，否则自检里的「末行」会被这一行顶掉（N1 断言的就是末行）。
+  const pairLine = 'CRITERIA_SCRIPTS_PAIR: PASS criteria_files=' + criteriaFiles.length + ' check_scripts=' + checkScripts.length
+  if (jsonMode) console.error(pairLine)
+  else console.log(pairLine)
+}
 
 const walk = (dir, out = []) => {
   if (!existsSync(dir)) return out
