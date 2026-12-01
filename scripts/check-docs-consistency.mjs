@@ -590,6 +590,12 @@ if (json) {
 } else {
   for (const c of checks) console.log((c.pass ? 'PASS ' : 'FAIL ') + c.name + (c.detail ? '  ' + c.detail : ''))
   console.log('')
-  console.log(failures.length === 0 ? 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)' : 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')')
+  // ② RED_SILENT_SKIP：有 SKIP 却仍裸 PASS = 静默跳过（release 实测 C14b 形态）。
+  // k>0 时结论必须写成 PASS_WITH_SKIPS，PASS 不得作为唯一结论。
+  const skippedCount = checks.filter((c) => /^SKIP \(/.test(c.detail || '')).length
+  const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'
+    : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'
+      : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'
+  console.log(summary)
 }
 process.exit(failures.length === 0 ? 0 : 1)

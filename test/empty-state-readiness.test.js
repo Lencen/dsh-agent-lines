@@ -121,6 +121,34 @@ const REVERSE_MUTATIONS = {
     from: "  console.log('FAIL_COMPOSITION: collect=' + collectFailures.length + ' selftest=' + selftestFailures.length + ' content=' + anyContent + '（⑬：collect/selftest 只进分子不进分母，单列可见）')",
     to: "  console.log('（反向 R-⑬：FAIL_COMPOSITION 行已删）')",
   },
+  9: {
+    name: 'R-① 跳页独立信号 PAGES_SKIPPED 行被删（静默丢判复现）',
+    expect: 'F4/F9 的 PAGES_SKIPPED 断言失守',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  if (unstableSkipped.length > 0) console.log('EMPTY_STATE_PAGES_SKIPPED: n=' + unstableSkipped.length + stateTag + ' pages=' + unstableSkipped.join(',') + ' 因=unstable（⑩③：跳页独立信号，并入 RED_JUDGED_DROP 观测）')",
+    to: "  console.log('（反向 R-①：PAGES_SKIPPED 行已删）')",
+  },
+  10: {
+    name: 'R-② docs 总结行退回裸 PASS（SKIP 后静默复现）',
+    expect: 'F11 的 PASS_WITH_SKIPS 断言失守',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "  const skippedCount = checks.filter((c) => /^SKIP \\(/.test(c.detail || '')).length\n  const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'\n    : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'\n      : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'\n  console.log(summary)",
+    to: "  console.log(failures.length === 0 ? 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)' : 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')')",
+  },
+  11: {
+    name: 'R-④ CAUSE 链首 skipped 分支被删（归因脱节复现）',
+    expect: 'F4/F9 的 CAUSE=skipped 断言失守',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  const cause0 = collectFailures.length > 0 ? 'skipped'\n    : readinessTimeout.length > 0 ? 'timing'",
+    to: "  const cause0 = readinessTimeout.length > 0 ? 'timing'",
+  },
+  12: {
+    name: 'R-⑤ FAIL_DETAIL 无条件打印被删（failures 有项无明细复现）',
+    expect: 'F4/F9 的 FAIL_DETAIL 断言失守',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  if (contentFailures.length + collectFailures.length + selftestFailures.length > 0) {\n    console.log('EMPTY_STATE_FAIL_DETAIL: content=' + JSON.stringify(contentFailures) + ' collect=' + JSON.stringify(collectFailures) + ' selftest=' + JSON.stringify(selftestFailures))\n  }",
+    to: "  // （反向 R-⑤：FAIL_DETAIL 无条件打印已删）",
+  },
 }
 
 function localTmp(prefix) {
@@ -135,7 +163,7 @@ function localTmp(prefix) {
 function prepareTree() {
   if (reverseMode === '') return { root: ROOT, script: join(ROOT, 'scripts', 'check-empty-state.mjs'), reverse: null }
   const mutation = REVERSE_MUTATIONS[reverseMode]
-  assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1|2|3|4）')
+  assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1-12）')
   assertExternalDiskMounted(EXT_BASE)
   // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
   try {
@@ -280,6 +308,11 @@ test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据�
   // ⑩：STABLE_BUDGET env 可配（默认 4000 保留）——本测试用小预算加速重试轮（每页 3 attempt）
   const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红（非空即返回 = 假绿）\n' + output.slice(-2000))
+  // ① RED_JUDGED_DROP 三断言（修法 2：置于内容断言之前——少判无信号比一切内容断言优先）
+  assert.match(output, /judged=\d+\/114/, '① 汇总行 judged 必须带基线对照标注（92/114 形态；反向 mode9 不删此行）')
+  const cj = /EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=(\d+)/.exec(output)
+  assert.ok(cj && Number(cj[1]) < 5, '① 页数比对：unstable 轮被判页必 <5（期望页数 5）')
+  assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=\d+/, '① 跳页必打独立信号（修法 4；反向 mode9 删行后此断言红）')
   assert.match(output, /FAIL COLLECT .* 未稳定（renders=\d+, nodes=[\d\/]+）/, '判定行必须写清 renders 与 nodes 序列，不能只说「未稳定」（⑩ 窗修复后 renders 可为多帧）')
   const collectFails = (output.match(/^FAIL COLLECT .* 未稳定/gm) || []).length
   assert.equal(collectFails, 5, '5 个页面都必须报「未稳定」，不能只报一次就放过')
@@ -300,6 +333,10 @@ test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据�
   assert.doesNotMatch(output, /EMPTY_STATE: FAIL \(\d+\/\d+\)/, '裸 n/m 旧汇总形态必须消失（⑬：分子分母不同域，必须带域标签）')
   const counts = parseCounts(output)
   assert.doesNotMatch(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '不稳定是取样问题，不是时序未就绪（CAUSE 不得写 timing 蒙过去）')
+  // ④ CAUSE_GAP：整页未稳定必须优先归因 skipped（反向 mode11 删链首分支后此断言红）
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=skipped/, '④ CAUSE 必须优先归因 skipped（5 页全跳不得归 content/words）')
+  // ⑤ RED_FAIL_WITHOUT_DETAIL：失败轮必须无条件输出三域明细（反向 mode12 删行后此断言红）
+  assert.match(output, /EMPTY_STATE_FAIL_DETAIL: content=\[.*collect=\[/, '⑤ 失败时必须无条件打印三域明细（不依赖 --json、不被截断吞）')
   assert.doesNotMatch(output, /EMPTY_STATE: PASS/, '不稳定轮不得出现 PASS 汇总行')
 })
 
@@ -365,9 +402,33 @@ test('F8 ⑥ 单轮超预算 -> 超支必须显式 BUDGET_OVERRUN（ratio>1.0，
 test('F9 ⑩ unstable 重试 + PAGES_SKIPPED + ⑬ 分域汇总（四条独立反向的⑩⑬正向面）', { timeout: 300_000 }, () => {
   const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红')
+  // ①：judged 基线标注 + 跳页信号（与 F4 同域正向面；置内容断言前）
+  assert.match(output, /judged=\d+\/114/, '① 汇总行 judged 必须带基线对照标注')
+  assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=5 polls=\d+ maxWaitMs=\d+ pages=/, '①/⑩③ 跳页必打独立信号（带 polls/maxWaitMs；反向 mode9 删行后此断言红）')
+  // ④：CAUSE=skipped（整页未稳定优先归因；反向 mode11 后此断言红）
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=skipped/, '④ CAUSE 必须优先归因 skipped')
+  // ⑤：失败轮必须输出三域明细（反向 mode12 后此断言红）
+  assert.match(output, /EMPTY_STATE_FAIL_DETAIL: content=\[.*collect=\[/, '⑤ 失败时必须无条件打印三域明细')
   // ⑩①：env 可配真实生效（stableBudgetMs 必须等于注入值 1000，不是默认 4000）
   assert.match(output, /EMPTY_STATE_STABLE: stableBudgetMs=1000 loadavg=/, '⑩① env 覆盖必须生效并留痕（stableBudgetMs=1000）')
   const retries = (output.match(/INFO COLLECT .* unstable 重试 attempt=\d+\/3/gm) || []).length
   assert.ok(retries >= 5, '每页都应先重试再判死（attempt 日志 >=5 = 5 页 × 至少 1 次重试；反向 mode 6 后此断言红）')
   assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=5 polls=\d+ maxWaitMs=\d+ pages=/, '⑩③ PAGES_SKIPPED 行（带 polls/maxWaitMs）')
+})
+
+test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不许裸 PASS）', { timeout: 180_000 }, () => {
+  // 验收对象=导出树副本（无 .git，C14b 的 SKIP 前提）；主仓 probes/plugin-line 已入 git，C14b 不触发（Lead 21:00 边界）
+  const EXPORT_TREE = process.env.DSH_DOCS_EXPORT_TREE || '/media/xiaoqi/数据/tmp-work/rel-npm-015-mirror'
+  const exported = join(EXPORT_TREE, 'scripts', 'check-docs-consistency.mjs')
+  // 夹具准备：导出树里的脚本同步为「验收对象」版——正向=主仓修复版；REVERSE=变异副本版
+  //（否则 cpSync 主仓原版会覆盖变异，mode10 反向失效——20:47 首跑教训）
+  const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
+  cpSync(srcScript, exported)
+  const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
+  const line = (res.stdout || '').split('\n').find((l) => l.startsWith('DOCS_CONSISTENCY:'))
+  assert.ok(line, '必须有 DOCS_CONSISTENCY 总结行\n' + (res.stdout || '').slice(-600))
+  // ②：C14b SKIP（无 git tag available）必然存在 => 结论必须 PASS_WITH_SKIPS（反向 mode10 退回裸 PASS 后此断言红）
+  assert.match(res.stdout, /SKIP C14b release claims match tag/, '前提确认：导出树无 .git 时 C14b 必须 SKIP（场景存在性）')
+  assert.match(line, /PASS_WITH_SKIPS \(\d+ checks, \d+ skipped\)/, '② 有 SKIP 时必须 PASS_WITH_SKIPS：' + line)
+  assert.doesNotMatch(line, /DOCS_CONSISTENCY: PASS \(/, '② 裸 PASS 禁止（SKIP 存在时 PASS 不得作为唯一结论）')
 })

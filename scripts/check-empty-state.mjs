@@ -289,6 +289,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // 不得再复用「写了未采集」这类内容违约文案（否则重跑就好，没人查）。
 // 预算可被判据侧覆盖（C2-b 用 DSH_EMPTY_STATE_READY_BUDGET_MS=1200 造「超预算」）；产品默认仍是 15s。
 const READY_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_READY_BUDGET_MS || 15_000)
+// ① RED_JUDGED_DROP：基线 judged（判据全量 114 条，qa 基线件）；0 = 关闭比对（子集跑逃生阀）
+const BASELINE_JUDGED = Number(process.env.DSH_EMPTY_STATE_BASELINE_JUDGED || 114)
 const READY_POLL_MS = 500
 const readinessTimeout = []
 // 因「时序未就绪」而整页跳过内容判据的页面（fail-closed 留痕，便于断言「红在时序不红在内容」）
@@ -582,7 +584,7 @@ try {
   console.log('事实源 criteria/empty-state-blocks.json md5=' + BLOCKS_MD5 + '（所有者=QA，本仓原样副本）')
   console.log('事实源 criteria/empty-state-reasons.json md5=' + createHash('md5').update(reasonsRaw).digest('hex') + '（所有者=QA，词表 6 词）')
 
-  if (want('E1.2')) { if (!runSelftest()) selftestFailures.push('E1.2 selftest') }
+  if (want('E1.2')) { if (!runSelftest()) { selftestFailures.push('E1.2 selftest'); console.log('FAIL E1.2 selftest（runSelftest 返回 false——⑤：push 必须有对应输出行，不得只进数组）') } }
 
   if (want('E1.1')) {
     // 词表对账：board2-gap.js 内嵌的 REASONS / Dn 映射必须与 reasons.json 一致（唯一事实源原则 R7）
@@ -911,12 +913,20 @@ try {
   // 三种结局必须可区分：内容违约 / 只有时序违约（fail-closed，不判内容）/ 全绿。
   // 时序违约单独写成 FAIL-TIMING：仍是 rc=1，但读的人不会把它当内容违约。
   // ⑬ RED_COUNT_DENOM：分子分母不同域（旧 failures 混 content/collect/selftest，checks 只算内容格）⇒ 拆两行，各数各的域
-  const anyContent = contentFailures.length
+  let anyContent = contentFailures.length
   const anyCollect = collectFailures.length + selftestFailures.length
+  // ① RED_JUDGED_DROP：judged 少于基线且无时序/跳页/任何域红 ⇒ 静默丢判，fail-closed 直接红
+  //（防未来新增 continue 路径重蹈 feb520e:549-553；BASELINE_JUDGED=0 可关，子集跑逃生阀）
+  if (BASELINE_JUDGED > 0 && checks < BASELINE_JUDGED && readinessTimeout.length === 0 && timingSkipped.length === 0 && anyContent === 0 && anyCollect === 0) {
+    const drop = 'RED_JUDGED_DROP judged=' + checks + ' < 基线 ' + BASELINE_JUDGED + ' 且无任何跳页/时序信号（静默丢判）'
+    anyContent = 1
+    contentFailures.push(drop)
+    console.log('FAIL ' + drop + '（①：静默丢判 fail-closed）')
+  }
   const summaryLabel = anyContent > 0 ? 'FAIL (content ' + anyContent + '/' + checks + ')'
     : anyCollect > 0 ? 'FAIL (collect ' + collectFailures.length + ' selftest ' + selftestFailures.length + ')'
       : readinessTimeout.length > 0 ? 'FAIL-TIMING (' + checks + ' checks)' : 'PASS (' + checks + ' checks)'
-  console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
+  console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '/' + BASELINE_JUDGED + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
   console.log('FAIL_COMPOSITION: collect=' + collectFailures.length + ' selftest=' + selftestFailures.length + ' content=' + anyContent + '（⑬：collect/selftest 只进分子不进分母，单列可见）')
   // Lead 04:07：时序类未就绪单独一行汇总，与内容违约分开读（0 才代表这轮没有「等不到」）
   console.log('EMPTY_STATE_READINESS: waited=' + readinessTimeout.length + '  ' + (readinessTimeout.length ? readinessTimeout.join(' ｜ ') : '（无未就绪项）'))
@@ -938,10 +948,13 @@ try {
   console.log('EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=' + contentJudgedPages.length + '  ' + (contentJudgedPages.length ? contentJudgedPages.join(' ｜ ') : '（none）'))
   if (timingSkipped.length > 0) console.log('EMPTY_STATE_TIMING_SKIPPED_PAGES: pages=' + timingSkipped.length + '  ' + timingSkipped.join(' ｜ '))
   // 归因（结构化，不靠人读 detail 猜）：timing=有时序未就绪；words=词表/标签类；content=内容违约；none=无红。
-  const CAUSE_VALUES = ['none', 'timing', 'words', 'content']
-  const cause0 = readinessTimeout.length > 0 ? 'timing'
-    : contentFailures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
-      : contentFailures.length > 0 ? 'content' : 'none'
+  // ④ CAUSE_GAP：CAUSE 必须是 failures 的构成摘要——COLLECT 整页未稳定（collectFailures>0）优先归因 skipped，
+  // 不得再出现「5 页全跳却 CAUSE=words/content」的脱节（qa 19:00 实测形态）。
+  const CAUSE_VALUES = ['none', 'timing', 'words', 'content', 'skipped']
+  const cause0 = collectFailures.length > 0 ? 'skipped'
+    : readinessTimeout.length > 0 ? 'timing'
+      : contentFailures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
+        : contentFailures.length > 0 ? 'content' : 'none'
   const cause = cause0
   // Lead 12:42 批准的四值域：在代码里枚举 + 输出前校验，未知值 fail-closed（不静默打新词）。
   if (!CAUSE_VALUES.includes(cause)) {
@@ -950,6 +963,10 @@ try {
   }
   console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
   if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
+  // ⑤ RED_FAIL_WITHOUT_DETAIL：失败时无条件把三域数组原样打印（数组在内存就该可见；不依赖 --json、不被测试侧 slice 截断吞掉）
+  if (contentFailures.length + collectFailures.length + selftestFailures.length > 0) {
+    console.log('EMPTY_STATE_FAIL_DETAIL: content=' + JSON.stringify(contentFailures) + ' collect=' + JSON.stringify(collectFailures) + ' selftest=' + JSON.stringify(selftestFailures))
+  }
   if (jsonOut) console.log(JSON.stringify({ checks, contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
   // ⑥：超支轮也算红（UNRELIABLE 整轮不得 PASS——含超支后 predicate 才真的场景）。
