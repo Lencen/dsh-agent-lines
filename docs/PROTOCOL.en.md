@@ -161,6 +161,7 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
 | `LINE_NOT_DELIVERED` | Ack before delivery |
 | `LINE_MESSAGE_TOO_LARGE` | Body exceeds `maxMessageBytes` |
 | `LINE_NETWORK_FILESYSTEM` | DB is on NFS/CIFS/SMB/FUSE |
+| `LINE_DB_MISSING_READONLY` | readOnly open requires an existing database (never creates one) |
 | `LINE_NOT_BOUND` | Tool called from a Session this process does not serve |
 | `LINE_LIMIT` | `line_create` would exceed `maxLines` |
 | `LINE_CREATE_DISABLED` | This profile did not enable `allowCreate` |

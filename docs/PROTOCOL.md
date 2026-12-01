@@ -153,6 +153,7 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
 | LINE_NOT_DELIVERED | 投递前 ack |
 | LINE_MESSAGE_TOO_LARGE | 正文超过 maxMessageBytes |
 | LINE_NETWORK_FILESYSTEM | DB 位于 NFS/CIFS/SMB/FUSE |
+| LINE_DB_MISSING_READONLY | 以 readOnly 打开时库文件不存在（只读不建库） |
 | LINE_NOT_BOUND | 从当前进程不服务的 Session 调用工具 |
 | LINE_LIMIT | line_create 会超过 maxLines |
 | LINE_CREATE_DISABLED | 该 profile 未启用 allowCreate |
