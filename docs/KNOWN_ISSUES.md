@@ -37,7 +37,7 @@
 | G12 | 消息优先级（插队）不支持 | 队列按时间顺序；P0 指令不能插队 | **不排期**：与 at-least-once + ack 顺序语义冲突，需先设计再谈 |
 | G13 | 线分组/子团队标签不支持 | 现有部门视图只表达"层级"，不表达"生产组/质检组"这类横切分组 | 0.10.0 评估 |
 | G14 | ✅ 已在 **0.8.1** 关闭：发布包不自带回测/门禁脚本 | 0.8.0 的 `files` 未含 `scripts/`，包内无法自跑 business-smoke/两个门禁 | 0.8.1 已把 `scripts` 纳入 `files` |
-| G15 | `line_wake` 不判 live（假唤醒）/ `line_send` 不判目标 live（静默 queued） | 会话没在跑时，`line_wake` 返回 `already:true` 且什么都不做（`lib/index.js:475`），`line_send` 仍返回 `queued` 但消息永远不被处理（`lib/store.js:345-360`）—— 实测造成 **21.4 小时**流水线静默停滞 | **0.14.4 P7**（判据 J-W1~J-W4，含反向；取证见 `docs/FIELD-REPORT-0.14.2-ISSUES.md`） |
+| G15 | ✅ 已在 **0.15.0** 关闭：`line_wake` 不判 live（假唤醒）/ `line_send` 不判目标 live（静默 queued） | 会话没在跑时，`line_wake` 返回 `already:true` 且什么都不做；`line_send` 仍返回 `queued` 但消息永远不被处理 —— 实测造成 **21.4 小时**流水线静默停滞 | 0.15.0 已关闭：`line_wake` 三态（`resumed`/`needsRestart`/`none`）+ `line_send` 投递三态（`pending`/`deferred`/`refused`）+ `line_list` 派生 `stalled`/`health`；取证见 `docs/FIELD-REPORT-0.14.2-ISSUES.md` |
 
 ## 三、已知坑（使用与运维）
 
@@ -52,7 +52,7 @@
 | K7 | 在别的 DSH 进程打开线 Session | 会 `session/writer-held`；关掉那个视图，或给线独立 Session |
 | K8 | 旧版本打过本地补丁的用户 | 0.3.5 时代有用户改 `lib/index.js`/`lib/tools.js` 加标题改名；0.6.x 已内置 `line_rename`，补丁可回退 |
 | K9 | MACS client 的本地 spool 会重放平台侧已终态的报文 | spool 里 `delivery_status=read/expired/deleted` 的条目**必须丢弃、不得注入**（重放前按 mid 回平台查状态；查不到也丢弃）；根因修复在 `packages/lions_client`（owner=macs-backend-2），插件侧不实现 | 判据 `node scripts/check-spool-replay-age.cjs`（在 **lions 仓**，非本仓）；客户端修复上线后标「已修复」 |
-| K10 | 会话没在跑时 `line_wake` 假成功、消息静默积压（P1-A / P1-B） | **症状**：`line_list` 显示 `live=false` 且 `pending>0`（`status` 仍显示 online，这个字段有误导性）；`line_wake` 返回 `already:true` 但会话没起、pending 不降；`line_send` 仍返回 `queued`。**自救**：`line_hibernate` → `line_wake` 两步（强制重启投递循环）。**治本**：0.14.4 P7 |
+| K10 | ✅ 已在 **0.15.0** 治本：会话没在跑时 `line_wake` 假成功、消息静默积压（P1-A / P1-B） | **症状**：`line_list` 显示 `live=false` 且 `pending>0`（`status` 仍显示 online，这个字段有误导性）；`line_wake` 返回 `already:true` 但会话没起、pending 不降；`line_send` 仍返回 `queued` | 0.15.0 起：0.14.3 的「`line_hibernate` → `line_wake` 两步」自救**不再需要**，直接 `line_wake` 会返回 `action:'resumed'` 或 `action:'needsRestart'`；需要重建会话时用新工具 `line_restart` |
 ## 四、如何报告问题
 
 请带上四项，缺一项很难定位：
