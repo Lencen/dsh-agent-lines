@@ -2,9 +2,17 @@
 
 English | [中文](CHANGELOG.md)
 
-## 0.14.4 (unreleased, development branch)
+## 0.15.0 (2026-12-01, pending release)
 
-> **Unreleased**: developed on `p7/0.14.4-harness` · no schema / protocol version change · rollback target v0.14.3.
+> **Pending release**: branch `p9/0.15.0` (= `p8/0.14.5-vendoring` merged with `p7/0.14.4-harness`) · rollback target v0.14.3 · npm publish waits for the 72h window (Thursday).
+>
+> This release merges the two former intermediate scopes: 0.14.4 (8 confirmed 0.14.2 defects + criteria hardening) and 0.14.5 (mechanism ledger vendoring / baseline ratchet / `criteria` shipped with the package / migrations only move up). 0.14.4 and 0.14.5 are **not** released separately (user decision 2026-12-01).
+
+### Mechanism ledger and criteria shipped with the package (former 0.14.5)
+
+- `criteria/` now ships with the package: `mechanism-ledger.json`, `mechanism-baseline.tsv`, `empty-state-reasons.json` / `empty-state-blocks.json`.
+- Baseline header carries `# rows=` and `# ledger-md5=`; the ratchet only fails on reds outside the baseline.
+- Migrations only move up (J-M5/J-M6); `SCHEMA_VERSION` in `lib/store.js` is the single source.
 
 ### Wake no longer "pretends to succeed"; restart gets its own entry point
 
@@ -22,7 +30,7 @@ English | [中文](CHANGELOG.md)
 - New "time field semantics": `last_seen` = step boundary, `lastActivityAt` = message-layer last activity; never derive one from the other. This version does **not** provide a "current turn duration" field (deferred to 0.14.5).
 - Criteria added for wake's three outcomes, send's three delivery states, inbox/ack/redeliver/manager_ack, restart, and the time-field section - each with a reverse case that must turn red when the old behavior is restored.
 
-## 0.14.3 (2026-11-27, candidate)
+## 0.14.3 (2026-11-27, tagged; npm pending)
 
 > **Candidate**: npm pending · GitHub Release v0.14.3 pending · tag pending · **fallback v0.14.2**. No database or data-format changes.
 

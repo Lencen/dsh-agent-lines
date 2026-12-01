@@ -205,7 +205,7 @@ function altersIn(log) {
 function nullableSchema() {
   const store = new LineStore(':memory:')
   try {
-    return store.db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('lines', 'messages')").all()
+    return store.db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('lines', 'messages', 'leases')").all()
   } finally {
     store.close()
   }
