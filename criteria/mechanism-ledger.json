@@ -104,7 +104,6 @@
         "scripts/check-board-scripts.mjs"
       ],
       "observability": [
-        "boardAvailable",
         "boardAvailable"
       ],
       "boundaries": [
