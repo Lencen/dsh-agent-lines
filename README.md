@@ -28,7 +28,7 @@ DSH 的 super agent 平替插件。
 - **关键约束**：只有 `createFrom` 线（且 `allowCreate: true`）能调用 `line_create`；**worker profile 不要开 `allowCreate`**；一个 Session 同时只有一个 writer；不要在另一个 DSH 进程打开线 Session（会 `session/writer-held`）。
 - **零配置行为**：未绑定根会话可调用 `line_claim_manager({ confirm: "bind-manager" })` 自行绑定（需 `allowClaim: true`，零配置下默认开启）。
 - **投递语义**：至少一次；幂等权威是 DSH 的 `requestId`；失败态可查可救（`line_messages` / `line_trace` / `line_redeliver`），**ack 超时只报数不自动重投**。
-- **AI 操作契约**：[AGENTS.md](AGENTS.md)（配置字段、27 个工具、`line_status` 字段、硬性约束）；设计思想：[docs/PHILOSOPHY.md](docs/PHILOSOPHY.md)｜[网页版](https://lencen.github.io/dsh-agent-lines/philosophy.html)。
+- **AI 操作契约**：[AGENTS.md](AGENTS.md)（配置字段、28 个工具、`line_status` 字段、硬性约束）；设计思想：[docs/PHILOSOPHY.md](docs/PHILOSOPHY.md)｜[网页版](https://lencen.github.io/dsh-agent-lines/philosophy.html)。
 
 ## 阅读顺序（先看哪一页）
 
@@ -195,6 +195,14 @@ L1 管理线会话（用户只说目标）
 已知会坏的地方与待修缺口：[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 
 ## 版本能力与业务场景
+
+### 0.14.4：叫醒不再假成功、发送带投递三态（未发布，开发分支）
+
+- `line_wake` 三种结果分开：真唤醒 / 需要重启（给出原因码）/ 本来就醒着；`already` 只表示重复调用，当前状态看 `action`。
+- 新增第 28 个工具 `line_restart`：Session 丢了或租约不在本实例时重建新 Session；已经在跑时返回 `action:'none'` 且不建会话。
+- `line_send` 恒返回 `delivery`（`pending`/`deferred`/`refused`）与 `targetLeaseLive`/`targetLive`；**目标不存在由抛 `LINE_NOT_FOUND` 改为 `refused`+`reason:'not-found'`**（契约变更，调用方需同时判断 `delivery`）。
+- 明确 `last_seen`（step 边界）与 `lastActivityAt`（消息层）不可互推；本版不提供「当前 turn 已持续多久」，只能看 `health`/`stalledForMs`。
+- 本版无数据库结构变化；schema v15 / protocolVersion 0.4 不变。
 
 ### 0.14.3：页面加载期不再误报空数据 + 自救说明（候选）
 

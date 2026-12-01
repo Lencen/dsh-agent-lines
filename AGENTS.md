@@ -49,14 +49,14 @@
 | `childPreset` | string | `standard` | DSH agent preset for created lines |
 | `transport` | string | `sqlite` | `sqlite` or `memory` (in-memory SQLite; proves the transport seam and keeps tests instant) |
 
-## 3. Tool contracts (27 tools)
+## 3. Tool contracts (28 tools)
 
 Manager-only unless noted. "Delivered" = peer messages addressed to the calling line.
 
 | Tool | Caller | Key parameters | Effect |
 |---|---|---|---|
 | `line_create` | manager | `label` or `lines[]` (`{label,role?,title?}` batch), `replace?`, `force?`, `migrate?(queued|none)`, `bootstrap?`, `agentPreset?`, `workspace?`, `cwd?` | Creates a new Session and registers the line; onboarding is always queued unless config `bootstrapOnCreate:false`; result carries `visibleInSidebar` (waits for `blank=false`); reusing a label returns `created:false`; batch form returns `{created,skipped,failed,counts}` |
-| `line_send` | anyone | `to`, `text`, `kind?(info|request|task|alert)`, `replyTo?`, `noReply?`, `taskRef?`, `parentTaskRef?`, `subteamPolicy?(auto|ask|never)`, `maxMembers?` | Durable enqueue; `task` from non-manager needs manager approval |
+| `line_send` | anyone | `to`, `text`, `kind?(info|request|task|alert)`, `replyTo?`, `noReply?`, `taskRef?`, `parentTaskRef?`, `subteamPolicy?(auto|ask|never)`, `maxMembers?` | Durable enqueue; `task` from non-manager needs manager approval. **0.14.4 起恒返回 `delivery` + `targetLeaseLive` + `targetLive`**；目标不存在/已退役/休眠 -> `delivery:"refused"` + `reason`（不再抛 LINE_NOT_FOUND，调用方勿只靠 try/catch） |
 | `line_inbox` | anyone | `limit?`, `includeAcked?` | Read **delivered** messages, does not mark read |
 | `line_ack` | anyone | `messageId` | Marks delivered → acked |
 | `line_status` | anyone | — | Binding/manager/line health (§5) |
@@ -71,6 +71,7 @@ Manager-only unless noted. "Delivered" = peer messages addressed to the calling 
 | `line_init_team` | manager | `overwrite?`, `teamRoot?`, `teamName?` | Initialize/merge team workspace files: `TEAM.md`, `charters/manager.md`, `charters/<line>.md`, `decisions/README.md`, `registry.json` (idempotent; teamRoot optional — falls back to the manager Session cwd when neither the arg nor config sets it) |
 | `line_hibernate` | manager | `line`, `reason?` | Park an idle line: stop delivery, release the lease, keep Session/history; inbound delivery and outbound sends return `LINE_HIBERNATING` |
 | `line_wake` | manager | `line`, `reason?` | Wake a hibernating line: re-acquire the lease, resume delivery, same Session; retired lines cannot be woken |
+| `line_restart` | manager | `line`, `reason?` | Rebuild a line whose Session is gone or whose lease is not held: creates a NEW Session for the same label, re-acquires the lease, restarts delivery, carries queued messages over; already awake -> `action:"none"` (`already:true`); wake = same Session, restart = new Session, old Session kept |
 | `line_rebind` | manager | `line`, `sessionId`, `migrate?`, `force?` | Point label at another Session |
 | `line_rename` | manager | `line`, `title?` | Sidebar title |
 | `line_move_workspace` | manager | `line`, `workspace` | Attach only when Session cwd == workspace path |
@@ -99,6 +100,7 @@ Manager-only unless noted. "Delivered" = peer messages addressed to the calling 
 | `current` | `{sessionId, bound, line, role, title, lifecycle}` for the calling Session |
 | `manager` | `{label, sessionId, live, persisted, lease}`; `live` = Session materialized in this process, `persisted` = Session file exists on disk |
 | `lines[]` | `label, role, title, lifecycle(active|hibernating|retired), generation, oldSessionId, pending, lastActivityAt, sessionId, createdBy, lease, live, materialized, activity` |
+| `last_seen` / `lastActivityAt` | `last_seen` = step 边界（acquire/heartbeat/release 写，只证明进程活着）；`lastActivityAt` = 消息层最后活动；两者不可互推。完整口径见 `docs/PROTOCOL.md` 的「时间字段口径（0.14.4+，P3-D）」节 |
 | `allowClaim` / `bootstrapOnCreate` | effective config |
 | `repair` | human-readable next step (e.g. bind the manager, or recreate a missing Session) |
 

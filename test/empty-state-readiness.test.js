@@ -1,0 +1,251 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
+
+// ============================================================================
+// C2（P3-C / 维7 等待谓词、维6 取样入口）判据：
+//   F1 数据端点慢但仍在预算内 -> 必须绿，且证明「真的等过」（polls>=1）
+//   F2 超预算 -> 必须红，且红在时序不红在内容（fail-closed：未就绪页面不判内容）
+//   F3 无注入 -> 与现状等价：counts 三条并列断言（judged 对基线件 / PASS 行 = judged+preinstall+selftest / 无 FAIL）
+//
+// 注入只延迟**数据端点**（/api/live 等），静态资源照常 —— 全局延迟会让整页一起变慢，测不到就绪等待。
+//
+// 反向开关内置在本文件（同 test/send-delivery.test.js 形态）：
+//   DSH_EMPTY_STATE_READINESS_REVERSE=1 node --test test/empty-state-readiness.test.js  # waitForExpr 退回单次采样
+//   DSH_EMPTY_STATE_READINESS_REVERSE=2 …  # 删掉取样前就绪闸门（不等待）
+//   DSH_EMPTY_STATE_READINESS_REVERSE=3 …  # 超预算静默放过（不记时序、不跳过内容）
+// 每模式：副本落外置盘 /media/xiaoqi/数据/tmp-work，断言锚点唯一命中=1，打印 [meta] mode=<n> ｜ copy=…；
+// 未知模式直接 assert 失败（fail-closed，不静默跳过）。
+// ============================================================================
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = join(HERE, '..')
+const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
+const reverseMode = process.env.DSH_EMPTY_STATE_READINESS_REVERSE || ''
+const tmpDirs = []
+
+// S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
+const REQUIRED_MOUNT = '/media/xiaoqi/数据'
+function assertExternalDiskMounted(base) {
+  // 反向副本只许落外置盘：未挂载时 mkdirSync 会静默落到系统盘（平台硬规则：未挂载即失败、禁止回落）
+  if (!String(base).startsWith(REQUIRED_MOUNT)) {
+    console.error('FATAL 副本基址不是外置盘: ' + base + '（要求前缀 ' + REQUIRED_MOUNT + '）')
+    process.exit(1)
+  }
+  // 例：/mnt/not-mounted 也会被判「挂载了」，所以必须排除根挂载点 '/' 再按目标挂载点精确比对
+  const points = readFileSync('/proc/mounts', 'utf8').split('\n')
+    .map((line) => line.split(' ')[1])
+    .filter((mp) => typeof mp === 'string' && mp.length > 0 && mp !== '/')
+  if (!points.includes(REQUIRED_MOUNT)) {
+    console.error('FATAL 外置盘未挂载: ' + REQUIRED_MOUNT + '（/proc/mounts 中无该挂载点）')
+    console.error('       拒绝把整树副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
+    process.exit(1)
+  }
+}
+
+const REVERSE_MUTATIONS = {
+  1: {
+    name: 'R-l3-1 waitForExpr 退回单次采样（不再轮询）',
+    expect: 'F3 时序未就绪（polls 停留在 0）',
+    file: 'scripts/check-empty-state.mjs',
+    from: [
+      '  let round = 0',
+      '  while (Date.now() - started <= budgetMs) {',
+    ].join('\n'),
+    to: [
+      '  let round = 0',
+      '  // 反向 R-l3-1：轮询被退回成「只采一次」，慢数据必红',
+      '  while (false) {',
+    ].join('\n'),
+  },
+  2: {
+    name: 'R-l3-2 删掉取样前就绪闸门（完全不等待数据）',
+    expect: 'F2-a 慢数据未等待（预算内就绪断言失守）',
+    file: 'scripts/check-empty-state.mjs',
+    from: [
+      "      if (injectArg === 'slow-data') {",
+      '        // 闸门判的是「数据端点请求都回来了」，不是「页面上没有未接入」——后者在 member/workitem 页永远为真（合法空态文案）。',
+    ].join('\n'),
+    to: [
+      '      if (false) {',
+      '        // 反向 R-l3-2：取样前就绪闸门被人为删除',
+    ].join('\n'),
+  },
+  4: {"name":"R-l3-4 COLLECT 稳定谓词退回「非空即返回」","expect":"F4 取样不稳定必须红（FAIL COLLECT 未稳定）","file":"scripts/check-empty-state.mjs","from":"      // F4（维6）：COLLECT 必须「非空**且稳定**」才返回 —— 连续两次取样序列化相等。\n      // 旧实现「非空即返回」会把半截节点交给内容判据（37 个节点按 37 个跑），缺块不可见。\n      // 不稳定时继续等到稳定预算用完；仍不稳定 -> 返回 unstable 标记，由页循环记红（不得返回半截 nodes）。\n      let nodes = JSON.parse(String(await evaluate(COLLECT)))\n      let prevSig = JSON.stringify(nodes)\n      const rendersSeen = [nodes.length]\n      const st0 = Date.now()\n      const STABLE_BUDGET_MS = 4000\n      while (Date.now() - st0 <= STABLE_BUDGET_MS) {\n        if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break\n        await sleep(250)\n        nodes = JSON.parse(String(await evaluate(COLLECT)))\n        prevSig = JSON.stringify(nodes)\n        rendersSeen.push(nodes.length)\n      }\n      const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]\n      if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }\n      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }","to":"      // 反向 R-l3-4：稳定谓词被退回「非空即返回」（半截节点直接交给内容判据）\n      const nodes = JSON.parse(String(await evaluate(COLLECT)))\n      if (nodes.length > 0) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }"},
+  3: {
+    name: 'R-l3-3 超预算静默放过（不记时序、不跳过内容）',
+    expect: 'F2-b 未就绪被静默放过（时序红应出现而未出现）',
+    file: 'scripts/check-empty-state.mjs',
+    from: [
+      '          const frames = []',
+      '          for (let fi = 0; fi < 2; fi++) {',
+      "            try { frames.push(Number(await evaluate(\"document.querySelectorAll('.bd-unavailable').length\"))) } catch { frames.push(-1) }",
+      '            if (fi === 0) await sleep(250)',
+      '          }',
+      "          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（就绪闸门；renders=' + frames.length + ' nodes=' + frames.join('/') + '）')",
+      '          if (!timingSkipped.includes(path)) timingSkipped.push(path)',
+      '          continue',
+    ].join('\n'),
+    to: '          // 反向 R-l3-3：超预算被静默放过（既不记时序，也不跳过内容判据）',
+  },
+}
+
+function localTmp(prefix) {
+  const base = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
+  mkdirSync(base, { recursive: true })
+  const dir = mkdtempSync(join(base, prefix))
+  tmpDirs.push(dir)
+  return dir
+}
+
+/** 正向：本树 + 本树脚本。反向：整树复制到外置盘副本、打唯一变异、子进程跑副本里的脚本。 */
+function prepareTree() {
+  if (reverseMode === '') return { root: ROOT, script: join(ROOT, 'scripts', 'check-empty-state.mjs'), reverse: null }
+  const mutation = REVERSE_MUTATIONS[reverseMode]
+  assert.ok(mutation, '未知的 DSH_EMPTY_STATE_READINESS_REVERSE=' + reverseMode + '（支持 1|2|3|4）')
+  assertExternalDiskMounted(EXT_BASE)
+  // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
+  try {
+    for (const name of readdirSync(EXT_BASE)) {
+      if (!name.startsWith('agent-lines-c2-reverse-')) continue
+      const stale = join(EXT_BASE, name)
+      if (Date.now() - statSync(stale).mtimeMs > 3600000) rmSync(stale, { recursive: true, force: true })
+    }
+  } catch { /* 目录不存在或并发删除：不阻断判据 */ }
+  mkdirSync(EXT_BASE, { recursive: true })
+  const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c2-reverse-'))
+  tmpDirs.push(dir)
+  cpSync(ROOT, dir, {
+    recursive: true,
+    filter: (src) => !/[/\\\\](node_modules|\.git)([/\\\\]|$)/.test(src),
+  })
+  const file = join(dir, mutation.file)
+  const source = readFileSync(file, 'utf8')
+  const hits = source.split(mutation.from).length - 1
+  assert.equal(hits, 1, '反向变异点（' + mutation.name + '）必须唯一命中，实际 anchor-hit=' + hits)
+  writeFileSync(file, source.replace(mutation.from, () => mutation.to))
+  console.log('[meta] mode=' + reverseMode + ' ｜ ' + mutation.name + ' ｜ copy=' + file + ' ｜ anchor-hit=1')
+  return { root: dir, script: join(dir, 'scripts', 'check-empty-state.mjs'), reverse: mutation }
+}
+
+const { root: TREE_ROOT, script: SCRIPT, reverse: REVERSE } = prepareTree()
+const BASELINE = JSON.parse(readFileSync(join(HERE, 'fixtures', 'empty-state-check-baseline.json'), 'utf8'))
+
+test.after(() => {
+  for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
+})
+
+function runCheck(args, env = {}) {
+  const childEnv = { ...process.env }
+  // node:test 的子进程里带着 NODE_TEST_CONTEXT 会让子测试静默跳过（rc=0 假绿），必须删掉
+  delete childEnv.NODE_TEST_CONTEXT
+  delete childEnv.DSH_EMPTY_STATE_READINESS_REVERSE
+  childEnv.DSH_PLUGIN_HARNESS_TMP = localTmp('agent-lines-c2-child-')
+  // Lead 12:42 锁协议：并行跑时允许等更久，别自己撞自己的 chrome 锁（默认 90s，这里抬到 180s）。
+  childEnv.DSH_EMPTY_STATE_CDP_LOCK_MS = '180000'
+  const child = spawnSync(process.execPath, [SCRIPT, '--repo', TREE_ROOT, ...args], {
+    cwd: TREE_ROOT,
+    encoding: 'utf8',
+    timeout: 300_000,
+    env: Object.assign(childEnv, env),
+  })
+  const output = String(child.stdout || '') + String(child.stderr || '')
+  // S11：被信号杀（child.status === null）不得当成「红」，也不得当成绿 —— 显式判不可判。
+  if (child.status === null) {
+    throw new Error('[不可判] 子进程被信号 ' + (child.signal || 'null') + ' 终止（timeout=300000ms），本轮结论不可用（不是红也不是绿）：' + output.slice(-800))
+  }
+  return { status: child.status, output, reverse: REVERSE }
+}
+
+function parseCounts(output) {
+  const m = /EMPTY_STATE_COUNTS: judged=(\d+) preinstall=(\d+) skipped=(\d+) selftest=(\d+)/.exec(output)
+  assert.ok(m, '输出里必须有 EMPTY_STATE_COUNTS 分项行（判据要能并列断言，不能靠前缀人肉区分）\n' + output.slice(-1500))
+  return { judged: Number(m[1]), preinstall: Number(m[2]), skipped: Number(m[3]), selftest: Number(m[4]) }
+}
+
+const passLineCount = (output) => output.split('\n').filter((line) => line.startsWith('PASS ')).length
+const failLineCount = (output) => output.split('\n').filter((line) => line.startsWith('FAIL ')).length
+
+test('F1 数据端点慢（2s）但仍在预算内 -> 必须绿，且证明真的等过（polls>=1）', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=2000'])
+  assert.equal(status, 0, '慢但在预算内必须绿（慢 != 错）\n' + output.slice(-2000))
+  assert.match(output, /INFO inject=slow-data delay-ms=2000/, '必须打印注入参数（否则不知道这轮跑的是什么夹具）')
+  const counts = parseCounts(output)
+  assert.equal(counts.judged, BASELINE.judged, '注入慢数据不得让判据条数变化（少判=假绿）')
+  assert.equal(failLineCount(output), 0, '绿轮不得出现任何 FAIL 行')
+  const wait = /EMPTY_STATE_READY_WAIT: calls=(\d+) polls=(\d+) maxWaitMs=(\d+)/.exec(output)
+  assert.ok(wait, '输出里必须有 EMPTY_STATE_READY_WAIT')
+  assert.ok(Number(wait[2]) >= 1, 'polls>=1 才证明这次真的等过；polls=0 说明注入没生效或等待被别处吸收（waited=0 只代表没有超时项）')
+  assert.match(output, /EMPTY_STATE_READINESS: waited=0/, '预算内不得出现时序未就绪')
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/, '绿轮的归因必须是 none')
+})
+
+test('F2 超预算 -> 必须红，且红在时序不红在内容（内容 FAIL 行=0）', { timeout: 300_000 }, () => {
+  // lead 12:57 护栏④②：不许「5/5 全跳过还自称红得对」。--slow-only 只延迟 tasks 页依赖的端点，
+  // 造出「部分页超时 + 部分页就绪照判」：超时页跳过、就绪页必须照判（同一轮要有真判过的证据）。
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=5000', '--slow-only=/api/team-metrics'], { DSH_EMPTY_STATE_READY_BUDGET_MS: '1200' })
+  assert.equal(status, 1, '超预算必须红（静默放过 = 把「没等到」藏起来）\n' + output.slice(-2000))
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '超预算的归因必须是 timing')
+  assert.equal(failLineCount(output), 0, '红在时序时不得再有内容 FAIL 行（否则「慢」被读成「内容违约」）')
+  const skipped = output.match(/EMPTY_STATE_TIMING_SKIPPED: pages=(\d+)/)
+  assert.ok(skipped, '超预算必须显式写出跳过页数（EMPTY_STATE_TIMING_SKIPPED: pages=n）')
+  const skippedPages = Number(skipped[1])
+  assert.ok(skippedPages >= 1 && skippedPages < 5, '跳过页数必须在 1..4：全部跳过 = 内容一条没判，不许自称红得对（pages=' + skippedPages + '）')
+  // 护栏④②结构断言：有页被跳过时，同一轮必须有页真的被内容判据判过（judged 与跳过页数不能是同一批）
+  const counts = parseCounts(output)
+  assert.ok(counts.judged > 0, '必须有页面真的被判过（judged>0），否则「跳过」就是遮羞布')
+  assert.match(output, /EMPTY_STATE: FAIL-TIMING/, '汇总行必须能与内容 FAIL 区分（FAIL-TIMING）')
+})
+
+test('F3 无注入 -> 与现状等价（counts 三条并列断言，基线来自基线件）', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck([])
+  assert.equal(status, 0, '无注入基线必须绿\n' + output.slice(-2000))
+  const counts = parseCounts(output)
+  // ① judged === 基线件值（基线件独立可审阅、改要留痕；判据里不写字面量）
+  assert.equal(counts.judged, BASELINE.judged, 'judged 与基线件不一致：要么判据被增删（应同步基线件并留痕），要么少判了')
+  // ② PASS 行 === judged + preinstall + selftest（三项各自从输出取）
+  assert.equal(passLineCount(output), counts.judged + counts.preinstall + counts.selftest,
+    'PASS 行数必须等于 judged+preinstall+selftest；否则「删判据 + 加自测」会互相抵消蒙过去')
+  // ③ 无任何 FAIL 行
+  assert.equal(failLineCount(output), 0, '绿轮不得出现任何 FAIL 行')
+  assert.match(output, /EMPTY_STATE_READINESS: waited=0/)
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=none/)
+  // 反遮蔽（lead 12:42 护栏④b）：跳过只能发生在真超时；绿轮若出现 TIMING_SKIPPED 就说明闸门在乱跳过。
+  assert.doesNotMatch(output, /EMPTY_STATE_TIMING_SKIPPED/, '绿轮不得出现 TIMING_SKIPPED（否则「未就绪跳过」成了常开遮羞布）')
+})
+test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据），且 red 因写明 renders/nodes', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=unstable-collect'])
+  assert.equal(status, 1, '不稳定必须红（非空即返回 = 假绿）\n' + output.slice(-2000))
+  assert.match(output, /FAIL COLLECT .* 未稳定（renders=\d+, nodes=\d+\/\d+）/, '判定行必须写清 renders 与 nodes 序列，不能只说「未稳定」')
+  const collectFails = (output.match(/^FAIL COLLECT .* 未稳定/gm) || []).length
+  assert.equal(collectFails, 5, '5 个页面都必须报「未稳定」，不能只报一次就放过')
+  const counts = parseCounts(output)
+  assert.doesNotMatch(output, /EMPTY_STATE_READINESS_CAUSE=timing/, '不稳定是取样问题，不是时序未就绪（CAUSE 不得写 timing 蒙过去）')
+  assert.doesNotMatch(output, /EMPTY_STATE: PASS/, '不稳定轮不得出现 PASS 汇总行')
+})
+
+test('F5 部分渲染（删 3 个块容器）-> 内容判据必须咬住（按 C2-d 分母报缺块）', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=drop-blocks', '--drop-n=3'])
+  assert.equal(status, 1, '少 3 个块必须红（nodes.length>0 不等于采全）\n' + output.slice(-2000))
+  assert.match(output, /FAIL E3\.0 .* 块容器 data-block 全覆盖.*缺属性=\[/, '必须按块清单报「缺属性」，不能只看节点数>0')
+  assert.match(output, /FAIL E3\.3 .* 块数与实际渲染一致/, '块数与渲染一致性必须咬住')
+  const counts = parseCounts(output)
+  assert.equal(counts.judged, BASELINE.judged, '夹具删节点不该让判据条数变化（少判=假绿）')
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=content/, '这是内容违约，归因必须是 content（不是 timing）')
+})
+
+test('F6 反遮蔽：预算内注入真实内容缺陷 -> 必须红成 content（不许被「未就绪跳过」吞掉）', { timeout: 300_000 }, () => {
+  // lead 12:42 护栏④a：F2 的实现是「未就绪 -> 跳过内容判据」，若就绪闸门本身坏了会整体跳过而 F2 仍绿；
+  // 这里用预算充足 + 真实内容缺陷（删 3 个块容器）证明：内容违约照样红成 content，且没有任何页面被跳过。
+  const { status, output } = runCheck(['--inject=drop-blocks', '--drop-n=3'])
+  assert.equal(status, 1, '预算内真实内容缺陷必须红\n' + output.slice(-2000))
+  assert.match(output, /EMPTY_STATE_READINESS_CAUSE=content/, '这是内容违约，归因必须是 content（不是 timing）')
+  assert.doesNotMatch(output, /EMPTY_STATE_TIMING_SKIPPED/, '预算内不得有任何页面被时序跳过（有就是闸门坏了）')
+  assert.match(output, /EMPTY_STATE_READINESS: waited=0/, '预算内 waited 必须是 0')
+  const counts = parseCounts(output)
+  assert.equal(counts.judged, BASELINE.judged, '内容判据必须照判满（judged 与基线一致）')
+  assert.ok(failLineCount(output) > 0, '必须真的有内容 FAIL 行')
+})

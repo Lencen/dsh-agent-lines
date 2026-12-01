@@ -104,19 +104,32 @@ line_create 通过 workspaceRegistry.resolveByPath(managerCwd) 解析管理线�
 
 line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作区。DSH 的 attachSession 要求 Session 存储的 cwd 与工作区 path 完全一致；不同目录会 WORKSPACE_ATTACH_FAILED，不会迁移 Session。如果 Session 创建成功但注册失败，错误里带 detail.sessionId，Session 不会自动删除。
 
+## 时间字段口径（0.14.4+，P3-D）
+
+三个「时间」字段经常被误当成一件事，这里钉死：
+
+- `lines.last_seen`（库字段）= **step 边界**：只在 acquire / heartbeat / release 时写，表示「这条线的进程最后一次证明自己活着」；它**不代表收到过消息**，也不带消息内容。
+- `line_status` 返回的 `lastActivityAt` = **消息层最后活动**：最近一条消息的接收/投递时间；它**不代表进程此刻活着**（Session 可能已经不在本进程）。
+- `line_status` 返回的 `health` / `stalledForMs` = **当前停摆判定**（阈值 `stalledThresholdMs`，判定顺序见 HEALTH 冻结件）；`stalledForMs` 是「已停摆多久」，不是时间戳。
+
+0.14.4 **不提供**「当前 turn 已持续多久」字段（P2-B 属 0.14.5）：因此无法区分「正在思考」与「已卡死」，只能靠 `health` + `stalledForMs` + `leaseLive` 组合判断，不得用 `last_seen` 反推。
+
 ## 线生命周期（0.3.6 起，0.10.0 增休眠）
 
     line_retire({ line, reason? })
     line_hibernate({ line, reason? })
     line_wake({ line, reason? })
+    line_restart({ line, reason? })          # 0.14.4+：Session 丢失/租约不在本实例时重建新 Session（wake=同 Session，restart=新 Session，旧 Session 保留）
     line_rebind({ line, sessionId, migrate?: "queued" | "none", reason? })
     line_create({ label, replace: true, force?, migrate?, title?, reason? })
     line_observe({ line?, since?, limit? })
     line_handoff({ line, format?: "md" | "json", limit?: number })
     line_rename({ line, title })
 
-- retired：line_send 返回 LINE_RETIRED；Session 和消息历史保留；不可唤醒。
-- hibernating（0.10.0+）：入站投递与出站发送均返回 LINE_HIBERNATING；lease 释放；Session 与历史保留；仅 manager 可 `line_wake` 恢复（retired 不可唤醒）。
+- retired：line_send 返回 `delivery:'refused'` + `reason:'retired'`（库层 `store.send` 仍抛 LINE_RETIRED）；Session 和消息历史保留；不可唤醒。
+- hibernating（0.10.0+）：入站投递停止，出站发送返回 `delivery:'refused'` + `reason:'hibernating'`（库层 `store.send` 仍抛 LINE_HIBERNATING）；lease 释放；Session 与历史保留；仅 manager 可 `line_wake` 恢复（retired 不可唤醒）。
+- 目标不存在（0.14.4 契约变更）：line_send **不再抛 LINE_NOT_FOUND**，改为 `delivery:'refused'` + `reason:'not-found'`（`id`/`state` 为 null，不落行）；LINE_NOT_FOUND 仍由库层 `store.send`（发送方线未注册）与其它工具（line_retire / line_hibernate / line_wake / line_rebind / line_rename / line_set_role / line_create replace 等）抛出。
+- 投递三态（0.14.4）：line_send 恒返回 `delivery`（`pending` / `deferred` / `refused`）、`targetLeaseLive`（本实例对该目标线持有效租约，谓词-2）、`targetLive`（目标 Session 在本进程，仅供调用方对照，不参与 delivery）。`deferred` 带 `reason:'not-running'`；`refused` 带 `reason`（`not-found` / `retired` / `hibernating`）且不落行；`pending` 与 `deferred` 照旧入队 `state:'queued'`（入队语义不变）。
 - rebind：原子切换 lines.session_id，generation+1；旧 Session 不删除。
 - migrate=queued：queued/claimed 迁移到新 Session；delivered/acked 不重投。
 - migrate=none：backlog 非空时返回 LINE_BACKLOG_NOT_EMPTY。
@@ -164,6 +177,7 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
 | LINE_PROTOCOL_MISMATCH | 信封 `protocolVersion` major 与本实现不同；消息不投递，落 failed |
 | LINE_HIBERNATING | 目标线处于休眠（0.10.0+）；先 `line_wake` 再发送 |
 | LINE_MANAGER_HIBERNATE_UNSUPPORTED | manager 线不可休眠 |
+| LINE_MANAGER_RESTART_UNSUPPORTED | manager 线不可重启（换根用 `line_handover_manager` 且 `create:true`；每实例只有一个根） |
 | LINE_INVALID_LIFECYCLE | 非法 lifecycle 值（只允许 active/hibernating/retired/rebinding） |
 | LINE_CAPABILITY_MISSING | 运行 profile 缺少所需的 DSH 能力（见 line_status.capabilities） |
 | LINE_CLAIM_DISABLED | allowClaim 为 false |

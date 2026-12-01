@@ -25,7 +25,7 @@ import { guardArgs } from './lib/args-guard.mjs'
 
 const argv = guardArgs({
   script: 'check-empty-state.mjs',
-  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--file <path>', '--attrib-map'],
+  known: ['--repo <path>', '--only <list>', '--selftest', '--viewport <px>', '--touch', '--json', '--inject <name>', '--delay-ms <ms>', '--slow-only <substr>', '--print-check-count', '--drop-n <n>', '--file <path>', '--attrib-map'],
   description: '0.14.3 空态判据（E1–E7；条文以 QA 现行件为准，事实源 md5 运行时打印）',
   examples: [
     'node scripts/check-empty-state.mjs',
@@ -40,7 +40,11 @@ const argv = guardArgs({
     '--viewport': '视口宽度，默认 1440（触屏用 390）',
     '--touch': '启用 touch 模拟',
     '--json': '输出机器可读汇总',
-    '--inject': '故障注入：live503（只给 E5 用，模拟 /api/live 读取失败）',
+    '--inject': '故障注入：live503（E5 用，模拟 /api/live 读取失败）｜slow-data（C2 用，只延迟数据端点，页面自身仍快）',
+    '--delay-ms': '--inject=slow-data 的延迟毫秒数（默认 1200）；只作用于 /api/live 等数据端点，不拖慢静态资源',
+    '--slow-only': '--inject=slow-data 的端点过滤子串（默认空=全部数据端点慢）；用于造「部分页跳过、部分页就绪」的场景',
+    '--print-check-count': '跑完后额外打印一行 EMPTY_STATE_PRINT_CHECK_COUNT（供基线留痕/重定基线用）',
+    '--drop-n': '--inject=drop-blocks 时删掉几个块容器（默认 3）；F5 用：部分渲染必须让内容判据咬住',
     '--file': '只静态检查指定 HTML 文件（非 HTML -> exit 2；文件不存在 -> exit 3）',
     '--attrib-map': '打印每页 .bd-unavailable 节点的最近 data-block 祖先与可见性（交叉验证用，不参与判定）'
   }
@@ -65,7 +69,16 @@ const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) :
 const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
 const viewport = Number(val('--viewport') || 1440)
 const injectArg = String(val('--inject') || '')
-if (injectArg && injectArg !== 'live503') { console.log('FAIL 未知注入名：' + injectArg + '（只支持 live503）'); process.exit(3) }
+const INJECTS = ['live503', 'slow-data', 'unstable-collect', 'drop-blocks']
+if (injectArg && !INJECTS.includes(injectArg)) { console.log('FAIL 未知注入名：' + injectArg + '（只支持 ' + INJECTS.join(' / ') + '）'); process.exit(3) }
+const delayMsRaw = Number(val('--delay-ms') || 1200)
+if (!Number.isFinite(delayMsRaw) || delayMsRaw < 0) { console.log('FAIL --delay-ms 必须是非负数：' + val('--delay-ms')); process.exit(3) }
+const delayMs = Math.round(delayMsRaw)
+// 只让「URL 含该子串」的数据端点变慢：用来造部分页就绪、部分页超时的场景（lead 12:57 护栏④②）。
+const slowOnly = String(val('--slow-only') || '')
+const printCheckCount = argv.includes('--print-check-count')
+const dropN = Math.max(1, Math.round(Number(val('--drop-n') || 3)))
+if (!Number.isFinite(dropN)) { console.log('FAIL --drop-n 必须是正整数'); process.exit(3) }
 const fileArg = val('--file')
 if (fileArg) {
   const absFile = resolve(fileArg)
@@ -204,7 +217,10 @@ console.log('INFO fixture team-board.json md5=' + createHash('md5').update(board
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true, injectLive503: injectArg === 'live503' })
 // CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
 // 等待上限 WAIT_TIMEOUT，超时直接失败而不是随机端口硬撞
-const WAIT_TIMEOUT = 20000
+// Lead 12:42 锁协议：同一时刻只能有一个 chrome 门禁；等待上限可配（默认 90s，避免 node --test 并行自撞）。
+const WAIT_TIMEOUT = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || 90000)
+// GATE 协议行：起停各写一行，别人看到 GATE-START 就不抢 chrome（Lead 12:42 定）。
+console.log('GATE-START ' + process.pid + ' ' + process.argv.slice(2).join(' '))
 const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
 async function acquireLock (timeoutMs) {
   const started = Date.now()
@@ -259,6 +275,38 @@ const skip = (name, why) => { skips.push(name + '（' + why + '）'); console.lo
 let preinstallCount = 0
 const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) failures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// Lead 04:07：慢 != 错。就绪等待必须是「谓词 + 明确预算」，超时按「数据未在预算内就绪（时序）」单独归因，
+// 不得再复用「写了未采集」这类内容违约文案（否则重跑就好，没人查）。
+// 预算可被判据侧覆盖（C2-b 用 DSH_EMPTY_STATE_READY_BUDGET_MS=1200 造「超预算」）；产品默认仍是 15s。
+const READY_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_READY_BUDGET_MS || 15_000)
+const READY_POLL_MS = 500
+const readinessTimeout = []
+// 因「时序未就绪」而整页跳过内容判据的页面（fail-closed 留痕，便于断言「红在时序不红在内容」）
+const timingSkipped = []
+// 真的等过没有：waited 语义是「未就绪项数」，不能拿来证明「等过」；
+// 这里单独记 calls/polls（polls = 首轮之外实际轮询次数），C2-a 断言 polls>=1。
+const readyStats = { calls: 0, polls: 0, maxWaitMs: 0 }
+async function waitForExpr(evaluateFn, expression, predicate, budgetMs = READY_BUDGET_MS) {
+  const started = Date.now()
+  let last = null
+  readyStats.calls += 1
+  let round = 0
+  while (Date.now() - started <= budgetMs) {
+    if (round > 0) readyStats.polls += 1
+    round += 1
+    try { last = JSON.parse(String(await evaluateFn(expression))) } catch { last = null }
+    if (last && predicate(last)) {
+      const waitedMs = Date.now() - started
+      if (waitedMs > readyStats.maxWaitMs) readyStats.maxWaitMs = waitedMs
+      return { ok: true, value: last, waitedMs }
+    }
+    await sleep(READY_POLL_MS)
+  }
+  const waitedMs = Date.now() - started
+  if (waitedMs > readyStats.maxWaitMs) readyStats.maxWaitMs = waitedMs
+  return { ok: false, value: last, waitedMs }
+}
 
 const COLLECT = [
   "(function () {",
@@ -332,6 +380,42 @@ try {
   const send = (method, params = {}) => new Promise((res2) => { const id = ++nextId; pending.set(id, res2); ws.send(JSON.stringify({ id, method, params })) })
   await send('Page.enable')
   await send('Runtime.enable')
+  // C2（--inject=slow-data）：只延迟**数据端点**，静态资源照常 —— 这样「页面已能渲染、数据还没到」
+  // 的窗口才可测（全局延迟会让整页加载一起变慢，waited 仍是 0，测不到就绪等待）。
+  // 用 Page.addScriptToEvaluateOnNewDocument 注入 fetch 包装：不改产品代码，夹具留在判据侧。
+  if (injectArg === 'slow-data') {
+    const slowScript = '(function(){'
+      + 'var DELAY=' + delayMs + ';var orig=window.fetch;'
+      + 'var DATA=function(u){return /\\/api\\/(live|team-board|team-metrics|work-items|members|board-config)(\\?|$)/.test(String(u||""))};'
+      + 'window.__SLOW_DATA={seen:0,pending:0};'
+      + 'window.fetch=function(input,init){'
+      + 'var u=typeof input==="string"?input:(input&&input.url)||"";'
+      + 'var ONLY=' + JSON.stringify(slowOnly) + ';'
+      + 'if(!DATA(u))return orig.call(window,input,init);'
+      + 'if(ONLY && String(u).indexOf(ONLY) < 0)return orig.call(window,input,init);'
+      + 'window.__SLOW_DATA.seen++;window.__SLOW_DATA.pending++;'
+      + 'return new Promise(function(res,rej){setTimeout(function(){'
+      + 'orig.call(window,input,init).then(function(r){window.__SLOW_DATA.pending--;res(r)},function(e){window.__SLOW_DATA.pending--;rej(e)})'
+      + '},DELAY)})};'
+      + '})();'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: slowScript })
+    console.log('INFO inject=slow-data delay-ms=' + delayMs + (slowOnly ? ' slow-only=' + slowOnly : '') + '（只延迟数据端点；静态资源不受影响）')
+  }
+  // F4 夹具（--inject=unstable-collect）：每 200ms 翻转一个未采集块的可见性 -> COLLECT 每次取样都不同。
+  // 用途：证明「非空且稳定」谓词真的在等稳定，而不是拿到第一帧就走。
+  if (injectArg === 'unstable-collect') {
+    // 每 200ms 克隆一个未采集节点塞进 DOM：节点数持续增长 -> 取样签名永远在变（才是真的「不稳定」）
+    const flap = '(function(){function boot(){setInterval(function(){var h=document.querySelectorAll(".bd-unavailable");if(!h.length)return;var n=h[0];var c=n.cloneNode(true);(n.parentNode||document.body).appendChild(c)},200)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: flap })
+    console.log('INFO inject=unstable-collect（每 200ms 翻转一个块 -> 取样永远不稳定）')
+  }
+  // F5 夹具（--inject=drop-blocks --drop-n=N）：渲染完成后删掉末尾 N 个块容器。
+  // 用途：证明内容判据靠 C2-d 分母（块清单）咬住「少一块」，不会因为 nodes.length>0 就当采到。
+  if (injectArg === 'drop-blocks') {
+    const drop = '(function(){var N=' + dropN + ';function boot(){setTimeout(function(){var all=Array.prototype.slice.call(document.querySelectorAll("[data-block]"));all.slice(-N).forEach(function(el){el.remove()})},1200)}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot()})()'
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: drop })
+    console.log('INFO inject=drop-blocks drop-n=' + dropN + '（删末尾 N 个块容器；内容判据必须因此咬红）')
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: 1000, deviceScaleFactor: 1, mobile: viewport <= 480 })
   if (useTouch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   const evaluate = async (expression) => {
@@ -353,6 +437,30 @@ try {
       // 就绪条件不绑定「存在 .bd-unavailable」：tasks 页 absent=0 时会白等到超时。
       // 改为 readyState=complete + body 有子节点 + 页面锚点存在；缺口节点另由 0 节点重试（__retry）处理
       await waitFor('document.readyState === "complete" && !!document.body && document.body.children.length > 0 && !!document.querySelector("main, [role=main], #mainBody, .bd-view") && document.body.getAttribute("data-gap-ready") === "1"', 120, 250)
+      // C2（--inject=slow-data）：数据端点被人为延迟时，页面「能渲染」但「数据还没到」。
+      // 取样前先等数据落地（data-gap-ready=1 且可见块内无「未接入」），否则 2s 定论会把「慢」判成「内容违约」，
+      // 而 C2-a 要证明的正是「慢但在预算内 -> 必须绿」。未注入时不额外等（保持 114 条基线口径不变）。
+      if (injectArg === 'slow-data') {
+        // 闸门判的是「数据端点请求都回来了」，不是「页面上没有未接入」——后者在 member/workitem 页永远为真（合法空态文案）。
+        // slow-only 夹具下，页可能完全不碰被定向延迟的端点（seen=0 属正常），此时只要求 in-flight=0；
+        // 未定向（默认全量慢）时必须 seen>0，否则「数据端点根本没发」会被误判成就绪。
+        const needSeen = slowOnly ? 'false' : 'true'
+        const dataReadyExpr = '(function(){var s=window.__SLOW_DATA;var seen=s?s.seen:0;var pend=s?s.pending:0;var gap=!!(document.body&&document.body.getAttribute("data-gap-ready")==="1");var needSeen=' + needSeen + ';return JSON.stringify({seen:seen,pending:pend,gap:gap,ok:gap&&pend===0&&(!needSeen||seen>0)})})()'
+        const dataReady = await waitForExpr(evaluate, dataReadyExpr, (x) => x && x.ok === true)
+        if (!dataReady.ok) {
+          // fail-closed：时序未就绪 -> 本页内容判据**不判**（把「没等到」判成「内容违约」是最坏的假红）；
+          // 但必须让整轮红（rc=1），否则「超预算」会被静默放过 —— 红在时序，不红在内容。
+          // Lead 12:42 护栏②：超预算必须能看到半截证据（renders 帧数 + nodes 两帧计数），不是只换词。
+          const frames = []
+          for (let fi = 0; fi < 2; fi++) {
+            try { frames.push(Number(await evaluate("document.querySelectorAll('.bd-unavailable').length"))) } catch { frames.push(-1) }
+            if (fi === 0) await sleep(250)
+          }
+          if (!timingSkipped.includes(path)) readinessTimeout.push('COLLECT ' + path + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪（就绪闸门；renders=' + frames.length + ' nodes=' + frames.join('/') + '）')
+          if (!timingSkipped.includes(path)) timingSkipped.push(path)
+          continue
+        }
+      }
       // 取样窗口（QA 2026-11-26 05:26 定责）：overview 在 ~440ms 还是 0，~690ms 才涨到 9（其它视图的隐藏节点后进 DOM）。
       // 旧判据「连续两帧相同」最早 250~500ms 就 break，只验到当前视图那 5 个 -> 覆盖 5/9。
       // 新判据：连续 3 帧相同 **且** 已过 >=1200ms 才定论；同时记 early（首个样本）与 settled（定论样本），
@@ -378,8 +486,24 @@ try {
       }
       if (at05 < 0) at05 = last
       if (at20 < 0) at20 = last
-      const nodes = JSON.parse(String(await evaluate(COLLECT)))
-      if (nodes.length) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0 }
+      // F4（维6）：COLLECT 必须「非空**且稳定**」才返回 —— 连续两次取样序列化相等。
+      // 旧实现「非空即返回」会把半截节点交给内容判据（37 个节点按 37 个跑），缺块不可见。
+      // 不稳定时继续等到稳定预算用完；仍不稳定 -> 返回 unstable 标记，由页循环记红（不得返回半截 nodes）。
+      let nodes = JSON.parse(String(await evaluate(COLLECT)))
+      let prevSig = JSON.stringify(nodes)
+      const rendersSeen = [nodes.length]
+      const st0 = Date.now()
+      const STABLE_BUDGET_MS = 4000
+      while (Date.now() - st0 <= STABLE_BUDGET_MS) {
+        if (nodes.length > 0 && JSON.stringify(nodes) === prevSig && rendersSeen.length > 1) break
+        await sleep(250)
+        nodes = JSON.parse(String(await evaluate(COLLECT)))
+        prevSig = JSON.stringify(nodes)
+        rendersSeen.push(nodes.length)
+      }
+      const stable = nodes.length > 0 && rendersSeen.length > 1 && rendersSeen[rendersSeen.length - 1] === rendersSeen[rendersSeen.length - 2]
+      if (stable) return { nodes: nodes, at05: at05, at20: at20, frames: frames, elapsedMs: Date.now() - t0, renders: rendersSeen.length }
+      if (nodes.length > 0) return { nodes: [], unstable: true, nodesSeen: rendersSeen, elapsedMs: Date.now() - t0 }
     }
     return { nodes: [], early: 0, settled: 0, elapsedMs: 0 }
   }
@@ -421,6 +545,13 @@ try {
   let demoNoteTotal = 0
   for (const p of pages) {
     const pageSample = await openPage(p.path)
+    // F4：取样不稳定时不返回半截节点，这里记红（红因写清楚：renders/nodes 序列），不落进内容判据。
+    if (pageSample.unstable) {
+      const seen = (pageSample.nodesSeen || []).join('/')
+      console.log('FAIL COLLECT ' + p.page + ' 未稳定（renders=' + (pageSample.nodesSeen || []).length + ', nodes=' + seen + '）—— 不稳定不得返回半截节点')
+      failures.push('COLLECT ' + p.page + ' 未稳定')
+      continue
+    }
     const nodes = pageSample.nodes
     allNodes += nodes.length
     if (!nodes.length) {
@@ -533,11 +664,17 @@ try {
       // 且 D 映射的 kind 必须等于文件里的 suffix —— 禁止代码内硬编码词表成为事实源
       const liveExpr = "(function(){var g=window.BD2Gap;if(!g)return JSON.stringify({ok:false});var kinds={};Object.keys(g.GAPS).forEach(function(k){kinds[k]=g.GAPS[k].kind});return JSON.stringify({ok:true,reasons:g.REASONS,kinds:kinds,state:(g.reasonsFileState&&g.reasonsFileState())||'?'})})()"
       let live = JSON.parse(String(await evaluate(liveExpr)))
-      if (live && live.ok && live.state !== 'loaded') { await sleep(500); live = JSON.parse(String(await evaluate(liveExpr))) }
+      // 就绪等待：谓词 = BD2Gap 词表 fileState 已 loaded（原实现只再等一次 500ms，把「慢」报成「内容违约」）
+      let vocabReady = { ok: true, waitedMs: 0 }
+      if (!(live && live.ok && live.state === 'loaded')) {
+        vocabReady = await waitForExpr(evaluate, liveExpr, (x) => x && x.ok === true && x.state === 'loaded')
+        live = vocabReady.value || live
+      }
+      if (!vocabReady.ok) readinessTimeout.push('E1.1c ' + p.page + ' 词表未在 ' + READY_BUDGET_MS + 'ms 预算内就绪')
       const fileKinds = {}; for (const k of Object.keys(REASON_MAP)) if (REASON_MAP[k] && REASON_MAP[k].suffix) fileKinds[k] = REASON_MAP[k].suffix
       const vocabOk = !!live.ok && live.state === 'loaded' && JSON.stringify(live.reasons) === JSON.stringify(REASONS) &&
         Object.keys(fileKinds).every((k) => !live.kinds || live.kinds[k] === fileKinds[k])
-      check('E1.1c ' + p.page + ' 页面词表读文件且与 reasons.json 一致', vocabOk, 'state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
+      check('E1.1c ' + p.page + (vocabReady.ok ? ' 页面词表读文件且与 reasons.json 一致' : 'R 数据未在预算内就绪（时序，不判词表内容）'), vocabOk, 'waitedMs=' + vocabReady.waitedMs + ' state=' + (live.state || '-') + ' reasons=' + (live.reasons || []).length + ' 映射=' + Object.keys(fileKinds).length)
       // 收集可见短形（.bd-unavailable）文本，供 v1.6 预置项 E7.6 汇总判定（不计入 judged）
       if (want('E7')) {
         const shortExpr = "(function(){var els=Array.prototype.slice.call(document.querySelectorAll('.bd-unavailable'));var out=[];els.forEach(function(n){if(!n.getClientRects().length)return;var cs=getComputedStyle(n);if(cs.display==='none'||cs.visibility==='hidden')return;out.push({code:n.getAttribute('data-unavailable')||'',text:(n.textContent||'').replace(/\\s+/g,' ').trim()})});return JSON.stringify(out)})()"
@@ -563,6 +700,8 @@ try {
       // 且每页恰 1 个这样的元素；.bd-demo-note 必须存在于页面（旧 demo/L1.5 提示不得占用 .bd-info-banner）
       const carrierExpr = "(function(){var s=document.querySelectorAll('[data-gap-banner]');var ok=s.length===1&&s[0].classList.contains('bd-info-banner')&&s[0].classList.contains('bd-gap-banner');return JSON.stringify({n:s.length,cls:s.length?s[0].className:'',demo:document.querySelectorAll('.bd-demo-note').length,ok:!!ok})})()"
       let carrier = JSON.parse(String(await evaluate(carrierExpr)))
+      // 载体等待保持「再取一次」而不是长预算 waitFor：6 个页面里只有部分页面该有 .bd-demo-note，
+      // 「本页没有载体」是合法状态，「还没挂上」无法与它区分 —— 在这里加 15s 预算会把合法缺位报成时序红（D43 四类归因要求）。
       if (!carrier.demo) { await sleep(300); carrier = JSON.parse(String(await evaluate(carrierExpr))) }
       demoNoteTotal += carrier.demo
       // E3.0b（Lead 04:05 第 ⑤ 条）：归因只数可见节点，且按最近 data-block 祖先；仅靠 hidden 节点"凑到"的块必须为 0
@@ -592,15 +731,23 @@ try {
         // E6.2 落在具体计数元素上（容器内混排会掩盖单个值）：有源计数必须是数字，不得写成「未采集/该字段未接入」
         const COUNT_IDS = ['bd-tasks-kpi-total', 'bd-tasks-kpi-doing', 'bd-tasks-kpi-blocked', 'bd-tasks-kpi-done', 'bd-ov-lines-count', 'bd-tasks-summary']
         const cntExpr = "(function(ids){var out={};ids.forEach(function(id){var el=document.getElementById(id);if(el)out[id]=(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,24)});return JSON.stringify(out)})(" + JSON.stringify(COUNT_IDS) + ")"
+        // E6.2 就绪前置（Lead 04:07 第 2/3 步）：先等 BD2Gap 就绪且目标 KPI 不再是「未接入」，再判内容
+        const readyExpr = 'JSON.stringify({state:(window.BD2Gap&&window.BD2Gap.reasonsFileState)?window.BD2Gap.reasonsFileState():"missing",bad:(' + JSON.stringify(COUNT_IDS) + ').filter(function(id){var el=document.getElementById(id);if(!el)return false;var t=(el.textContent||"").replace(/\\s+/g," ").trim();return /未采集|未接入/.test(t)})})'
+        const e62Ready = await waitForExpr(evaluate, readyExpr, (x) => x && x.state === 'loaded' && (x.bad || []).length === 0)
+        if (!e62Ready.ok) readinessTimeout.push('E6.2 ' + p.page + ' 数据未在 ' + READY_BUDGET_MS + 'ms 预算内就绪')
         const cnt = JSON.parse(String(await evaluate(cntExpr)))
         const presentBad = Object.keys(cnt).filter((id) => !/\d/.test(cnt[id]) || /未采集|未接入/.test(cnt[id]))
-        check('E6.2 ' + p.page + ' 有源真 0 必须显示 0（不得写未采集）', presentBad.length === 0, '计数元素=' + Object.keys(cnt).length + ' bad=[' + presentBad.join(',') + ']' + (presentBad.length ? ' 首例=' + JSON.stringify(cnt[presentBad[0]]) : ''))
+        check('E6.2 ' + p.page + (e62Ready.ok ? ' 有源真 0 必须显示 0（不得写未采集）' : 'R 数据未在预算内就绪（时序，不判内容）'), e62Ready.ok && presentBad.length === 0, '计数元素=' + Object.keys(cnt).length + ' bad=[' + presentBad.join(',') + ']' + (presentBad.length ? ' 首例=' + JSON.stringify(cnt[presentBad[0]]) : ''))
       }
       check('E3.3 ' + p.page + ' 块数与实际渲染一致（空集不假绿）', absent === 0 ? Number(b.count) === 0 : (Number(b.count) === absent && !(b.missing || '')), 'blocks=' + total + ' absent=' + absent + ' attributed=' + b.count + ' ratio=' + (total ? (Number(b.count) / total).toFixed(2) : '-') + ' missing=[' + (b.missing || '') + '] nodes=' + nodes.length + ' md5=' + BLOCKS_MD5.slice(0, 8))
     }
   }
   // 载体唯一性：旧 demo/L1.5 提示必须用 .bd-demo-note（不得占 .bd-info-banner），全树至少 1 处
-  if (want('E3')) check('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', demoNoteTotal > 0, 'demoNote=' + demoNoteTotal + '（bd-info-banner 仅 banner 槽 1 处/页）')
+  if (want('E3') && timingSkipped.length > 0) {
+    // 全部页面因时序未就绪被跳过时，「全树 ≥1 处」这类聚合断言没有取样对象：记 SKIP（红在时序，不红在内容）。
+    // 部分页被跳过时，全树计数口径也不成立（demo-note 常出现在被跳过的那页）——同样记 SKIP，不造假红。
+    skip('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', '时序未就绪：' + timingSkipped.length + ' 页跳过取样，全树计数口径不成立（timingSkipped=' + timingSkipped.length + '）')
+  } else if (want('E3')) check('E3.2b 旧 demo/L1.5 提示改用 .bd-demo-note（全树 ≥1 处）', demoNoteTotal > 0, 'demoNote=' + demoNoteTotal + '（bd-info-banner 仅 banner 槽 1 处/页）')
   if (want('E7')) check('E7.7 四页无运行时异常', exceptions.length === 0, JSON.stringify(exceptions.slice(0, 1)).slice(0, 160))
   // E7.6（v1.6 条文预置，不计入 judged）：短形可见文本必须同时含「标记词」与「D 编号」，形如 未采集 · D5；
   // 只写「未」或只写「D5」都算信息不足（QA 03:49 变异实测：charAt(0) 能让 E7.4 全绿）
@@ -621,7 +768,12 @@ try {
       const note = sp.items.length === 0 ? '(无可见短形)' : JSON.stringify(firstSample)
       console.log('  E7.6 预置 ' + sp.page + ' short=' + note + ' mark=' + MARKERS.some((w) => firstSample.indexOf(w) >= 0) + ' dnum=' + /D(?:[1-9]|1[01])(?!\d)/.test(firstSample) + ' inline=' + cp + 'cp')
     }
+    if (allNodes === 0 && timingSkipped.length > 0) {
+      // 同上：没有取样对象时不判「短形」，记 SKIP（预置项也照此，避免把「没等到」算成「内容违约」）。
+      skip('E7.6 短形必须同时含标记词与 D 编号（v1.6 预置，不计入 judged）', '时序未就绪：全部页面跳过取样（timingSkipped=' + timingSkipped.length + '）')
+    } else {
     checkPre('E7.6 短形必须同时含标记词与 D 编号（v1.6 预置，不计入 judged）', badShort === 0 && allCount > 0, '可见短形=' + allCount + ' bad=' + badShort + (badSamples.length ? ' 例=[' + badSamples.join(' | ') + ']' : ''))
+    }
   }
 
   const e11RedFinal = failures.filter((x) => String(x).startsWith('E1.1')).length
@@ -679,10 +831,37 @@ try {
   console.log('nodes 合计=' + allNodes + '  裸未采集=' + bareCounts.join(',') + '  checks=' + checks)
   // judged = 实跑并给出结论的判据条数；skipped = 未接线（逐条写明批次）；两者相加 = 判据总数
   // 尾行三数分离：judged=已判条文（19 条口径）；preinstall=v1.6 预置（不计入 judged）；skipped=未接线/需注入
-  console.log('EMPTY_STATE: ' + (failures.length ? 'FAIL (' + failures.length + '/' + checks + ')' : 'PASS (' + checks + ' checks)') + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
-  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips }))
-  process.exitCode = failures.length ? 1 : 0
+  // 三种结局必须可区分：内容违约 / 只有时序违约（fail-closed，不判内容）/ 全绿。
+  // 时序违约单独写成 FAIL-TIMING：仍是 rc=1，但读的人不会把它当内容违约。
+  const summaryLabel = failures.length > 0 ? 'FAIL (' + failures.length + '/' + checks + ')'
+    : readinessTimeout.length > 0 ? 'FAIL-TIMING (' + checks + ' checks)' : 'PASS (' + checks + ' checks)'
+  console.log('EMPTY_STATE: ' + summaryLabel + '  judged=' + checks + '  preinstall=' + preinstallCount + '  skipped=' + skips.length + '  total=' + (checks + preinstallCount + skips.length))
+  // Lead 04:07：时序类未就绪单独一行汇总，与内容违约分开读（0 才代表这轮没有「等不到」）
+  console.log('EMPTY_STATE_READINESS: waited=' + readinessTimeout.length + '  ' + (readinessTimeout.length ? readinessTimeout.join(' ｜ ') : '（无未就绪项）'))
+  console.log('EMPTY_STATE_READY_WAIT: calls=' + readyStats.calls + ' polls=' + readyStats.polls + ' maxWaitMs=' + readyStats.maxWaitMs + '（polls>=1 才证明这次真的等过，不是本来就快）')
+  if (timingSkipped.length > 0) console.log('EMPTY_STATE_TIMING_SKIPPED: pages=' + timingSkipped.length + '  ' + timingSkipped.join(' ｜ ') + '（这些页面因未就绪不判内容：红在时序，不红在内容）')
+  // 显式分项：8 条 selftest PASS 与正式判据 PASS 打在同一串、只靠前缀区分 = 隐藏变量；
+  // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
+  const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
+  console.log('EMPTY_STATE_COUNTS: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases)
+  // 归因（结构化，不靠人读 detail 猜）：timing=有时序未就绪；words=词表/标签类；content=内容违约；none=无红。
+  const CAUSE_VALUES = ['none', 'timing', 'words', 'content']
+  const cause0 = readinessTimeout.length > 0 ? 'timing'
+    : failures.some((x) => /词表|whitelist|标签|D 编号|禁用词/.test(String(x))) ? 'words'
+      : failures.length > 0 ? 'content' : 'none'
+  const cause = cause0
+  // Lead 12:42 批准的四值域：在代码里枚举 + 输出前校验，未知值 fail-closed（不静默打新词）。
+  if (!CAUSE_VALUES.includes(cause)) {
+    console.log('FAIL EMPTY_STATE_READINESS_CAUSE 值不在值域: ' + cause + '（允许 ' + CAUSE_VALUES.join('|') + '）')
+    failures.push('READINESS_CAUSE 值域外: ' + cause)
+  }
+  console.log('EMPTY_STATE_READINESS_CAUSE=' + cause)
+  if (printCheckCount) console.log('EMPTY_STATE_PRINT_CHECK_COUNT: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases + ' total=' + (checks + preinstallCount + skips.length))
+  if (jsonOut) console.log(JSON.stringify({ checks, failures, skips, readinessTimeout }))
+  // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
+  process.exitCode = (failures.length > 0 || readinessTimeout.length > 0) ? 1 : 0
 } finally {
+  console.log('GATE-END ' + process.pid)
   try { if (ws) ws.close() } catch {}
   try { chromeProc.kill() } catch {}
   try { if (typeof releaseLock === 'function') releaseLock() } catch {}

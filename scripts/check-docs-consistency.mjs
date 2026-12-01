@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { guardArgs } from './lib/args-guard.mjs'
+import { checkC19 } from './lib/docs-time-fields.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // 参数 fail-closed 守卫必须早于任何读文件/检查（0.14.2 C7.1/C7.2）
@@ -560,6 +561,13 @@ const PAIRS = [
   }
 }
 
+
+// ---------- C19 时间字段口径（P3-D / W12-doc） ----------
+{
+  const missing = checkC19({ zhDoc: read('docs/PROTOCOL.md'), enDoc: read('docs/PROTOCOL.en.md'), agentsDoc: read('AGENTS.md') })
+  if (missing.length === 0) ok('C19 时间字段口径（last_seen = step 边界 vs lastActivityAt = 消息层）')
+  else fail('C19 时间字段口径', 'missing: ' + missing.join(', '))
+}
 // ---------- 输出 ----------
 const json = process.argv.includes('--json')
 if (json) {

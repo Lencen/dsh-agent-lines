@@ -78,7 +78,10 @@ test('line_create title, replace, retire and rename lifecycle', async () => {
 
     const retired = await h.tools.get('line_retire').execute({ line: 'writer', reason: 'done' }, exec(h.manager))
     assert.equal(retired.lifecycle, 'retired')
-    await assert.rejects(() => h.tools.get('line_send').execute({ to: 'writer', text: 'x' }, exec(h.manager)), error => error.code === 'LINE_RETIRED')
+    // W7/J-W2a：工具层不再抛 LINE_RETIRED，统一成结构化 refused（库层 store.send 仍抛）。
+    const refused = await h.tools.get('line_send').execute({ to: 'writer', text: 'x' }, exec(h.manager))
+    assert.equal(refused.delivery, 'refused')
+    assert.equal(refused.reason, 'retired')
   } finally { h.cleanup() }
 })
 

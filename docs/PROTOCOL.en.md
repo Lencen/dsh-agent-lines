@@ -112,19 +112,32 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
 
 `line_move_workspace({ line, workspace })` attaches an existing line Session to an existing workspace. DSH's `attachSession` validates that the Session's stored cwd resolves exactly to the workspace path; a different directory fails with `WORKSPACE_ATTACH_FAILED`. It does not move a Session between different directories. If Session creation succeeds but registration fails, the error carries `detail.sessionId` and the Session is not deleted automatically.
 
+## Time field semantics (0.14.4+, P3-D)
+
+Three time-ish fields are often mistaken for one; they are not:
+
+- `lines.last_seen` (DB column) = **step boundary**: written only on acquire / heartbeat / release. It means "the line's process last proved it was alive"; it does **not** mean a message was received.
+- `lastActivityAt` (returned by `line_status`) = **message-layer last activity**: the time of the most recent message receive/delivery; it does **not** mean the process is alive right now (the Session may no longer be in this process).
+- `health` / `stalledForMs` (returned by `line_status`) = **current stall verdict** (threshold `stalledThresholdMs`; precedence in the frozen HEALTH doc); `stalledForMs` is "how long it has been stalled", not a timestamp.
+
+0.14.4 does **not** provide a "current turn duration" field (P2-B is 0.14.5): so "thinking" and "stuck" cannot be told apart; use `health` + `stalledForMs` + `leaseLive` together and never back-derive from `last_seen`.
+
 ## Line lifecycle (since 0.3.6; hibernation added in 0.10.0)
 
     line_retire({ line, reason? })
     line_hibernate({ line, reason? })
     line_wake({ line, reason? })
+    line_restart({ line, reason? })          # 0.14.4+: rebuild a NEW Session when the Session is gone or the lease is not held (wake = same Session, restart = new Session, old one kept)
     line_rebind({ line, sessionId, migrate?: "queued" | "none", reason? })
     line_create({ label, replace: true, force?, migrate?, title?, reason? })
     line_observe({ line?, since?, limit? })
     line_handoff({ line, format?: "md" | "json", limit?: number })
     line_rename({ line, title })
 
-- retired: line_send returns LINE_RETIRED; the Session and history are kept; it cannot be woken.
-- hibernating (0.10.0+): inbound delivery and outbound sends return LINE_HIBERNATING; the lease is released; the Session and history are kept; only a manager can `line_wake` it (retired lines cannot be woken).
+- retired: line_send returns `delivery:'refused'` + `reason:'retired'` (the store layer still throws LINE_RETIRED); the Session and history are kept; it cannot be woken.
+- hibernating (0.10.0+): inbound delivery stops and outbound sends return `delivery:'refused'` + `reason:'hibernating'` (the store layer still throws LINE_HIBERNATING); the lease is released; the Session and history are kept; only a manager can `line_wake` it (retired lines cannot be woken).
+- Unknown target (0.14.4 contract change): line_send **no longer throws LINE_NOT_FOUND**; it returns `delivery:'refused'` + `reason:'not-found'` (`id`/`state` are null and no row is written). LINE_NOT_FOUND is still thrown by the store layer in `store.send` (sender line not registered) and by other tools (line_retire / line_hibernate / line_wake / line_rebind / line_rename / line_set_role / line_create replace, etc.).
+- Delivery states (0.14.4): line_send always returns `delivery` (`pending` / `deferred` / `refused`), `targetLeaseLive` (this instance holds a live lease on the target line, predicate-2), and `targetLive` (the target Session is in this process; for comparison only, never used to decide delivery). `deferred` carries `reason:'not-running'`; `refused` carries `reason` (`not-found` / `retired` / `hibernating`) and never writes a message row; `pending` and `deferred` still enqueue `state:'queued'` (enqueue semantics unchanged).
 - rebind: atomically switches lines.session_id and increments generation; the old Session is never deleted.
 - migrate=queued: queued/claimed messages move to the new Session; delivered/acked are never re-delivered.
 - migrate=none: returns LINE_BACKLOG_NOT_EMPTY if the backlog is non-empty.
@@ -172,6 +185,7 @@ The new line is an ordinary DSH Session in the same DSH process; no OS process, 
 | `LINE_PROTOCOL_MISMATCH` | Envelope `protocolVersion` major differs from this implementation; the message is not delivered and is marked failed |
 | `LINE_HIBERNATING` | The target line is hibernating (0.10.0+); call `line_wake` before sending |
 | `LINE_MANAGER_HIBERNATE_UNSUPPORTED` | The manager line cannot be hibernated |
+| `LINE_MANAGER_RESTART_UNSUPPORTED` | The manager line cannot be restarted (switch roots with `line_handover_manager` and `create:true`; one root per instance) |
 | `LINE_INVALID_LIFECYCLE` | Invalid lifecycle value (only active/hibernating/retired/rebinding) |
 | `LINE_CAPABILITY_MISSING` | The running profile lacks a required DSH capability (see line_status.capabilities) |
 | `LINE_CLAIM_DISABLED` | allowClaim is false |

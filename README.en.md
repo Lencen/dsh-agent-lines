@@ -28,7 +28,7 @@ Stop reopening sessions and copying context by hand. Give one lead agent a long-
 - **Hard constraints**: only the `createFrom` line (with `allowCreate: true`) may call `line_create`; **do not enable `allowCreate` on worker profiles**; one writer per Session; never open a line's Session in another DSH process (`session/writer-held`).
 - **Zero-config**: an unbound root Session can bind itself with `line_claim_manager({ confirm: "bind-manager" })` (needs `allowClaim`; on by default in zero-config).
 - **Delivery semantics**: at-least-once; idempotency authority is DSH's `requestId`; failed states are queryable and recoverable (`line_messages` / `line_trace` / `line_redeliver`); **ack timeout is reported, never auto-retried**.
-- **AI operation contract**: [AGENTS.md](AGENTS.md) (config keys, 27 tools, `line_status` fields, hard rules). Design: [docs/PHILOSOPHY.en.md](docs/PHILOSOPHY.en.md) | [web](https://lencen.github.io/dsh-agent-lines/en/philosophy.html).
+- **AI operation contract**: [AGENTS.md](AGENTS.md) (config keys, 28 tools, `line_status` fields, hard rules). Design: [docs/PHILOSOPHY.en.md](docs/PHILOSOPHY.en.md) | [web](https://lencen.github.io/dsh-agent-lines/en/philosophy.html).
 
 ## Reading order (what to read first)
 
@@ -194,6 +194,14 @@ Full text (invariants I1–I7, the five tradeoffs and what they cost, non-goals,
 Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md).
 
 ## What each version adds (business scenarios)
+
+### 0.14.4: wake no longer pretends to succeed, sends report delivery state (unreleased, development branch)
+
+- `line_wake` separates three outcomes: really woken / needs restart (with a reason code) / already awake. `already` only means a repeated call; read `action` for the current state.
+- New 28th tool `line_restart`: rebuilds a new Session when the Session is gone or the lease is not held by this instance; if the line is already running it returns `action:'none'` without creating a Session.
+- `line_send` always returns `delivery` (`pending`/`deferred`/`refused`) plus `targetLeaseLive`/`targetLive`; an **unknown target changed from throwing `LINE_NOT_FOUND` to `refused` + `reason:'not-found'`** (contract change: check `delivery`, not only try/catch).
+- `last_seen` (step boundary) and `lastActivityAt` (message layer) are documented as not derivable from each other; this version does not expose "current turn duration" - use `health`/`stalledForMs`.
+- No database structure change in this version; schema v15 / protocolVersion 0.4 unchanged.
 
 ### 0.14.3: no false empty state while loading + documented workaround (candidate)
 

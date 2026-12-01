@@ -1,0 +1,157 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
+
+// ============================================================================
+// P3-D（W12-doc）：last_seen 与 lastActivityAt 的语义必须写进文档，且由门禁咬住。
+//   last_seen       = step 边界（acquire/heartbeat/release 写），只证明进程活着
+//   lastActivityAt  = 消息层最后活动，不代表进程此刻活着
+//
+// 反向开关内置在本文件（lead 12:23 令，照 test/send-delivery.test.js 形态）：
+//   DSH_DOCS_CONSISTENCY_REVERSE=1 node --test test/w12-doc.test.js  # 删 PROTOCOL.md「时间字段口径」整节
+//   DSH_DOCS_CONSISTENCY_REVERSE=2 node --test test/w12-doc.test.js  # 改 C19 need 表锚点句（last_seen=step 边界）
+// 每模式：副本落外置盘 /media/xiaoqi/数据/tmp-work，断言锚点唯一命中=1，打印 [meta] mode=<n> ｜ copy=…；
+// 未知模式直接 assert 失败（fail-closed，不静默跳过）。
+// ============================================================================
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = join(HERE, '..')
+const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
+const reverseMode = process.env.DSH_DOCS_CONSISTENCY_REVERSE || ''
+const tmpDirs = []
+
+// S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
+const REQUIRED_MOUNT = '/media/xiaoqi/数据'
+function assertExternalDiskMounted(base) {
+  // 反向副本只许落外置盘：未挂载时 mkdirSync 会静默落到系统盘（平台硬规则：未挂载即失败、禁止回落）
+  if (!String(base).startsWith(REQUIRED_MOUNT)) {
+    console.error('FATAL 副本基址不是外置盘: ' + base + '（要求前缀 ' + REQUIRED_MOUNT + '）')
+    process.exit(1)
+  }
+  // 例：/mnt/not-mounted 也会被判「挂载了」，所以必须排除根挂载点 '/' 再按目标挂载点精确比对
+  const points = readFileSync('/proc/mounts', 'utf8').split('\n')
+    .map((line) => line.split(' ')[1])
+    .filter((mp) => typeof mp === 'string' && mp.length > 0 && mp !== '/')
+  if (!points.includes(REQUIRED_MOUNT)) {
+    console.error('FATAL 外置盘未挂载: ' + REQUIRED_MOUNT + '（/proc/mounts 中无该挂载点）')
+    console.error('       拒绝把整树副本写到系统盘，fail-closed 退出（先 . scripts/lib/ext-disk-guard.sh）')
+    process.exit(1)
+  }
+}
+
+const REVERSE_MUTATIONS = {
+  1: {
+    name: 'R-C19-1 删掉 PROTOCOL.md「时间字段口径」整节',
+    expect: 'P3-D：C19 必红（rc!=0 且 C19.pass=false）',
+    kind: 'delete-section',
+    file: 'docs/PROTOCOL.md',
+    anchor: '## 时间字段口径（0.14.4+，P3-D）',
+  },
+  2: {
+    name: 'R-C19-2 改掉 C19 need 表锚点句（last_seen = step 边界）',
+    expect: 'P3-D：C19 必红（同义改写也必须咬住）',
+    kind: 'replace',
+    file: 'docs/PROTOCOL.md',
+    from: '`lines.last_seen`（库字段）= **step 边界**',
+    to: '`lines.last_seen`（库字段）= **消息层**',
+  },
+}
+
+function localTmp(prefix) {
+  const base = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
+  mkdirSync(base, { recursive: true })
+  const dir = mkdtempSync(join(base, prefix))
+  tmpDirs.push(dir)
+  return dir
+}
+
+function copyTree(dir) {
+  cpSync(ROOT, dir, {
+    recursive: true,
+    dereference: true,
+    filter: (src) => !/[/\\\\](node_modules|\.git)([/\\\\]|$)/.test(src),
+  })
+}
+
+/** 正向：本树。反向：整树复制到外置盘、打唯一变异、门禁跑副本。 */
+function prepareTree() {
+  if (reverseMode === '') return ROOT
+  const mutation = REVERSE_MUTATIONS[reverseMode]
+  assert.ok(mutation, '未知的 DSH_DOCS_CONSISTENCY_REVERSE=' + reverseMode + '（支持 1|2）')
+  assertExternalDiskMounted(EXT_BASE)
+  // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
+  try {
+    for (const name of readdirSync(EXT_BASE)) {
+      if (!name.startsWith('agent-lines-c19-reverse-')) continue
+      const stale = join(EXT_BASE, name)
+      if (Date.now() - statSync(stale).mtimeMs > 3600000) rmSync(stale, { recursive: true, force: true })
+    }
+  } catch { /* 目录不存在或并发删除：不阻断判据 */ }
+  mkdirSync(EXT_BASE, { recursive: true })
+  const dir = mkdtempSync(join(EXT_BASE, 'agent-lines-c19-reverse-'))
+  tmpDirs.push(dir)
+  copyTree(dir)
+  const file = join(dir, mutation.file)
+  const source = readFileSync(file, 'utf8')
+  if (mutation.kind === 'delete-section') {
+    const hits = source.split(mutation.anchor).length - 1
+    assert.equal(hits, 1, '反向变异锚点（' + mutation.name + '）必须唯一命中，实际 anchor-hit=' + hits)
+    const start = source.indexOf(mutation.anchor)
+    const nextHead = source.indexOf('\n## ', start + 10)
+    assert.notEqual(nextHead, -1, '必须找到下一个二级标题作为截断点')
+    writeFileSync(file, source.slice(0, start) + source.slice(nextHead + 1))
+  } else {
+    const hits = source.split(mutation.from).length - 1
+    assert.equal(hits, 1, '反向变异锚点（' + mutation.name + '）必须唯一命中，实际 anchor-hit=' + hits)
+    writeFileSync(file, source.replace(mutation.from, () => mutation.to))
+  }
+  console.log('[meta] mode=' + reverseMode + ' ｜ ' + mutation.name + ' ｜ copy=' + file + ' ｜ anchor-hit=1')
+  return dir
+}
+
+const TREE = prepareTree()
+
+test.after(() => {
+  for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
+})
+
+function gate(tree) {
+  const run = spawnSync(process.execPath, ['scripts/check-docs-consistency.mjs', '--json'], { cwd: tree, encoding: 'utf8', timeout: 600_000 })
+  // S11：被信号杀（run.status === null）不得当成红，也不得当成绿 —— 显式判不可判。
+  if (run.status === null) {
+    throw new Error('[不可判] 文档门禁子进程被信号 ' + (run.signal || 'null') + ' 终止（timeout=600000ms），本轮结论不可用（不是红也不是绿）')
+  }
+  const out = String(run.stdout ?? '')
+  const brace = out.indexOf('{')
+  let payload = null
+  try { payload = brace < 0 ? null : JSON.parse(out.slice(brace)) } catch { payload = null }
+  return { status: run.status, payload, raw: out + String(run.stderr ?? '') }
+}
+
+test('P3-D：C19 绿（last_seen=step 边界 / lastActivityAt=消息层 已写进两份 PROTOCOL + AGENTS 交叉引用）', { timeout: 600_000 }, () => {
+  const result = gate(TREE)
+  assert.equal(result.status, 0, '文档门禁必须 rc=0；输出=' + result.raw.slice(-800))
+  const c19 = (result.payload?.checks ?? []).find(check => String(check.name).includes('C19'))
+  assert.ok(c19 !== undefined, '门禁输出里必须存在 C19 这一项')
+  assert.equal(c19.pass, true, 'C19 必须绿；detail=' + JSON.stringify(c19.detail))
+})
+
+test('P3-D 反向：删掉「时间字段口径」整节 -> C19 必红、门禁 rc!=0（外部副本，正向跑时也执行）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-w12-reverse-')
+  copyTree(dir)
+  const doc = join(dir, 'docs', 'PROTOCOL.md')
+  const source = readFileSync(doc, 'utf8')
+  const anchor = '## 时间字段口径（0.14.4+，P3-D）'
+  assert.equal(source.split(anchor).length - 1, 1, '变异锚点必须唯一命中')
+  const start = source.indexOf(anchor)
+  const nextHead = source.indexOf('\n## ', start + 10)
+  assert.notEqual(nextHead, -1, '必须找到下一个二级标题作为截断点')
+  writeFileSync(doc, source.slice(0, start) + source.slice(nextHead + 1))
+  const result = gate(dir)
+  const c19 = (result.payload?.checks ?? []).find(check => String(check.name).includes('C19'))
+  assert.equal(c19?.pass, false, '删掉该节后 C19 必须红；' + JSON.stringify(c19))
+  assert.notEqual(result.status, 0, '删掉该节后门禁必须非 0 退出；实际 rc=' + result.status)
+})
