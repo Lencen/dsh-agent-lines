@@ -31,7 +31,7 @@
 | 情况 | 影响 | 怎么办 |
 |---|---|---|
 | 一个 Session 只能有一个 writer | 另一个 DSH 进程打开线会话会 session/writer-held | 每条线独立进程，或关掉其他视图 |
-| 一个插件实例只支持一个团队 | 无法同进程跑多团队 | 独立 profile + 独立 DB |
+| 一个插件实例只支持一个团队（**产品决策，2026-12-01 拍板不做多团队**） | 无法同进程跑多团队 | 开多个 DSH 进程 + 独立 profile/DB（官方用法，不是 workaround） |
 | DB 在 NFS/CIFS/SMB/FUSE | 启动即拒绝 LINE_NETWORK_FILESYSTEM | 使用本地磁盘 |
 | 删除线 Session | 消息永久投递失败 session/not-found | 不删线会话；下线用 line_retire |
 | ack 超时 | 只标记上报，不自动重投 | 用 line_messages / line_metrics 查看，自行决定 line_redeliver |

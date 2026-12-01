@@ -10,7 +10,7 @@
 
 | # | 边界 | 说明 |
 |---|---|---|
-| B1 | 一个插件实例只支持一个 manager/团队 | 同一 DSH 进程内同时跑多个团队不支持；独立 profile/DB 只是临时 workaround |
+| B1 | 一个插件实例只支持一个 manager/团队 | 同一 DSH 进程内同时跑多个团队不支持。**产品决策（2026-12-01 拍板）：插件不做多团队、不做 `team_id` 命名空间** —— 不是缺口、不再排期。要多团队请开多个 DSH 进程（各自独立 profile/DB），这是官方支持的用法 |
 | B2 | 一个 DSH Session 同时只有一个 writer | 从另一个 DSH 进程（如主 Web UI）打开线 Session 会 `session/writer-held`，重试预算耗尽后消息 `failed` |
 | B3 | 不跨机、不双活 | 本地 SQLite + 本地租约（见 PHILOSOPHY T3） |
 | B4 | 不做进程隔离、不做插件内策略沙箱 | 权限属于 DSH 本体（`agentPreset` / 工具白名单） |

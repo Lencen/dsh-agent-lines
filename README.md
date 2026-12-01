@@ -707,7 +707,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 - 不能把 Session 迁移到不同目录（`line_move_workspace` 只在 Session cwd 与 workspace path 完全一致时可挂载）；换人用 `line_handoff` / `line_rebind` / `line_create({ replace: true })`。
 - 多线是同进程多 Session，不是进程隔离。
-- 一个插件实例只支持一个 manager/团队；同一个 DSH 进程里同时跑开发、小说等多个团队不支持；独立 profile/DB 只是临时 workaround，不是产品模型。
+- 一个插件实例只支持一个 manager/团队。**这是产品决策，不是待补的缺口**（2026-12-01 拍板：插件不做多团队、不做 `team_id` 命名空间）：要多团队就开多个 DSH 进程，各自独立 profile/DB —— 这是官方支持的用法，不是 workaround。
 - 没有 `line_delete`；建线会产生持久行，测试也会留下真实记录。
 - 空白线 Session 可能需要第一条任务后才落盘。
 - 一个 Session 只能有一个 writer；不要从另一个 DSH 进程打开线 Session。
