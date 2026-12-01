@@ -2,9 +2,19 @@
 
 [English](CHANGELOG.en.md) | 中文
 
-## 0.14.4 (未发布，开发分支)
+## 0.15.0 (2026-12-01，待发布)
 
-> **未发布**：分支 `p7/0.14.4-harness` 上开发中 · 无 schema / protocol 版本变更 · 回退位 v0.14.3。
+> **待发布**：分支 `p9/0.15.0`（= `p8/0.14.5-vendoring` 并入 `p7/0.14.4-harness`）· 回退位 v0.14.3 · npm 受 72 小时发布锁，发布日周四。
+>
+> 本版把原计划的两个中间版**合并发布**：0.14.4（8 条 0.14.2 确认缺陷修复 + 判据硬化）与 0.14.5（机制台账 vendoring / 基线棘轮 / `criteria` 随包 / 迁移只升不降）。**0.14.4、0.14.5 两个中间版不再单独发布**（用户 2026-12-01 决定）。
+
+### 机制台账与判据随包（原 0.14.5）
+
+- `criteria/` 随包发布：`mechanism-ledger.json`（6 条核心机制 + 27 工具逐条登记）、`mechanism-baseline.tsv`（基线）、`empty-state-reasons.json` / `empty-state-blocks.json`。
+- 基线头部新增 `# rows=<数据行数>` 与 `# ledger-md5=<台账原始字节 md5>`，改基线必须同批更新（D544）；基线数据行禁含绝对路径。
+- 棘轮：红集合 ⊆ 基线即 `BASELINE`（rc=0），新增红 rc=1，修复项提示同批更新基线；`delta` 必须能由五数守恒算出。
+- 检查器 `scripts/check-mechanism-coverage.mjs` 带 `--selftest`（N1–N4 变异自检）与 `--check` 判红入口；默认 report 模式只报不判。
+- 迁移只升不降（J-M5/J-M6），schema 版本以 `lib/store.js` 的 `SCHEMA_VERSION` 为单一来源。
 
 ### 叫醒不再「假成功」，重启有独立入口
 
@@ -22,9 +32,9 @@
 - 新增「时间字段口径」：`last_seen` = step 边界，`lastActivityAt` = 消息层最后活动，两者不可互推；本版**不提供**「当前 turn 已持续多久」字段（顺延 0.14.5）。
 - 判据补齐：wake 三分支、send 三态、收件与确认四件套、restart、时间字段口径各配「改回旧行为必须转红」的反向。
 
-## 0.14.3 (2026-11-27，候选)
+## 0.14.3 (2026-11-27，已打 tag；GitHub Release 为预发布)
 
-> **候选版**：npm 待发布 · GitHub Release v0.14.3 待建 · tag 待打 · **回退位 v0.14.2**。数据库结构与数据格式无变化。
+> **已打 tag `v0.14.3`（→ 1cd436c）**：GitHub Release 已建但标记为 pre-release · **npm 待发布**（发布锁 72h，周四）· **回退位 v0.14.2**。数据库结构与数据格式无变化。
 
 ### 页面加载期不再误报「没有数据」
 
