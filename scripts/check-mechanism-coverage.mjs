@@ -9,8 +9,8 @@
 //   node check-mechanism-coverage.mjs --ledger <台账.json> --repo <仓库> --baseline-write <基线.tsv>
 //       重新生成基线（人工用；CI 不调用）
 //   node check-mechanism-coverage.mjs --selftest
-//       变异自检 N1–N4：在 mkdtemp 副本上分别造「删 R 证据 / 基线含台账外 id / 基线缺失 /
-//       只写'设计上支持'空话」四种缺陷，断言检查器逐项咬住；SELFTEST: PASS (4/4) -> exit 0
+//       变异自检 N1–N5：在 mkdtemp 副本上分别造「删 R 证据 / 基线含台账外 id / 基线缺失 /
+//       只写'设计上支持'空话 / 仓外相对 ledger 写头」五种缺陷，断言检查器逐项咬住；SELFTEST: PASS (5/5) -> exit 0
 // 退出码：
 //   0 通过（无红，或红集合被基线覆盖） 1 有红/出现基线外新红
 //   3 参数用法错误（未知参数、缺参数值、参数冲突）—— 与数据问题区分
@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { guardArgs } from './lib/args-guard.mjs'
 
@@ -209,15 +209,16 @@ function renderBaseline(redList, ledgerPath) {
   const generatedAt = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 19) + '+08:00'
   // ledger-md5 = 台账**原始字节**的 md5（对象是 --ledger，不是基线自身，也不是渲染产物）
   const ledgerMd5 = createHash('md5').update(readFileSync(ledgerPath)).digest('hex')
-  // 头部不得写绝对路径（R7① / D471b）：仓内相对路径才可入仓；仓外则整行省略
-  const ledgerRel = !isAbsolute(ledgerPath) || ledgerPath.startsWith(SELF_ROOT + '/')
-    ? resolve(ledgerPath).slice(resolve(SELF_ROOT).length + 1)
-    : ''
+  // 头部不得写绝对路径（R7① / D471b）：仓内相对路径才可入仓；仓外则整行省略。
+  // 必须先 resolve 再比前缀（D545）：只判 !isAbsolute 就截尾巴，会把仓外路径截成假相对路径（如 `edger.json`）。
+  const ledgerAbs = resolve(ledgerPath)
+  const selfRootAbs = resolve(SELF_ROOT)
+  const ledgerRel = ledgerAbs.startsWith(selfRootAbs + '/') ? ledgerAbs.slice(selfRootAbs.length + 1) : ''
   const bodyRows = redList.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(r => r.id + '\t' + r.codes.join(';'))
   const head = [
     '# mechanism baseline（已知红基线，棘轮用：只许减不许增）',
     '# ledger-md5=' + ledgerMd5,
-    ...(ledgerRel && !isAbsolute(ledgerRel) ? ['# ledger=' + ledgerRel] : []),
+    ...(ledgerRel ? ['# ledger=' + ledgerRel] : []),
     '# generated-at=' + generatedAt,
     '# rows=' + bodyRows.length,
     '# generator=scripts/check-mechanism-coverage.mjs --baseline-write',
@@ -270,7 +271,7 @@ function runSelftest() {
   }
   const finish = () => {
     const pass = results.filter((r) => r.ok).length
-    const ok = pass === results.length && results.length === 4
+    const ok = pass === results.length && results.length === 5
     console.log('SELFTEST: ' + (ok ? 'PASS' : 'FAIL') + ' (' + pass + '/' + results.length + ')')
     return ok ? EXIT_PASS : EXIT_RED
   }
@@ -374,6 +375,23 @@ function runSelftest() {
         check('N4', ok, '目标=' + target.id + ' 判据改为空话 rc=' + r.status
           + (row ? ' 缺失码=' + row.codes.join(';') : ' 未进红名单'))
       }
+    }
+
+    // N5 --ledger 给「相对路径且解析到仓外」时，基线头必须**整行省略** # ledger=（D545：禁写假相对路径）
+    {
+      const s = stage('n5')
+      const outsideLed = join(tmpdir(), 'mechanism-outside-ledger-' + process.pid + '.json')
+      writeFileSync(outsideLed, ledgerText)
+      const relOutside = relative(SELF_ROOT, outsideLed)
+      const outBase = join(s.dir, 'written-baseline.tsv')
+      const r = runChecker(['--ledger', relOutside, '--repo', SELF_ROOT, '--baseline-write', outBase])
+      const written = existsSync(outBase) ? readFileSync(outBase, 'utf8') : ''
+      const ledgerLines = written.split(/\r?\n/).filter((x) => x.startsWith('# ledger='))
+      const fake = /^# ledger=(?!criteria\/)/m.test(written)
+      const ok = r.status === 0 && written.length > 0 && ledgerLines.length === 0 && !fake && /# ledger-md5=/.test(written)
+      check('N5', ok, '仓外相对 ledger=' + relOutside + ' rc=' + r.status
+        + ' 头内 # ledger= 行数=' + ledgerLines.length + (fake ? ' 出现假相对路径' : ''))
+      try { rmSync(outsideLed, { force: true }) } catch { /* best effort */ }
     }
 
     return finish()
