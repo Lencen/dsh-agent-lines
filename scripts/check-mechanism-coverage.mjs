@@ -208,11 +208,71 @@ function currentRedList(res) {
 }
 
 // 基线解析：id<TAB>missingCodes，允许 # 注释与空行；格式坏即数据问题（fail-closed）
+// ---------- R7 头部六断言（D553 / B3）----------
+// 关键：这些断言必须**先于**「# 跳过」执行。跳过是「不认识的 # 行一律忽略」，
+// 而头部恰恰是**唯一**能证明「这份基线是谁生成的、覆盖几行」的地方 —— 先跳过等于把证据扔了再判。
+const R7_FIRST_LINE = '# mechanism baseline（已知红基线，棘轮用：只许减不许增）'
+const R7_KEY_ORDER = ['ledger-md5', 'ledger', 'generated-at', 'rows', 'generator', 'format']
+const R7_REQUIRED = ['ledger-md5', 'generated-at', 'rows', 'generator', 'format'] // ledger= 可整行省略（仓外）
+function checkBaselineHeader(raw) {
+  const problems = []
+  const header = []
+  let sawBody = false
+  for (let i = 0; i < raw.length; i += 1) {
+    const line = raw[i]
+    if (!line.trim()) continue
+    if (line.startsWith('#')) {
+      if (sawBody) problems.push('R7: 头部行出现在体行之后（第 ' + (i + 1) + ' 行）: ' + line.slice(0, 60))
+      else header.push({ no: i + 1, line })
+      continue
+    }
+    sawBody = true
+  }
+  // ① 首行逐字
+  if (header.length === 0) problems.push('R7: 基线缺少头部（首行应为固定标题）')
+  else if (header[0].line !== R7_FIRST_LINE) problems.push('R7: 首行不是固定标题（第 ' + header[0].no + ' 行）: ' + header[0].line.slice(0, 60))
+  // 解析 key=value（除首行外）
+  const kv = []
+  for (const h of header.slice(1)) {
+    const m = /^# ([A-Za-z0-9-]+)=(.*)$/.exec(h.line)
+    if (!m) { problems.push('R7: 头部行不是 key=value 形态（第 ' + h.no + ' 行）: ' + h.line.slice(0, 60)); continue }
+    kv.push({ key: m[1], value: m[2], no: h.no })
+  }
+  const keys = kv.map(x => x.key)
+  // ② 键唯一
+  const dup = keys.filter((k, i) => keys.indexOf(k) !== i)
+  if (dup.length) problems.push('R7: 头部键重复: ' + [...new Set(dup)].join(','))
+  // ③ 键集合 == 期望（多一个/少一个都算错；ledger= 可缺）
+  const missing = R7_REQUIRED.filter(k => !keys.includes(k))
+  const ghost = keys.filter(k => !R7_KEY_ORDER.includes(k))
+  if (missing.length) problems.push('R7: 头部缺键: ' + missing.join(','))
+  if (ghost.length) problems.push('R7: 头部有未知键: ' + [...new Set(ghost)].join(','))
+  // ④ 键序固定（必须是 R7_KEY_ORDER 的子序列，且顺序一致）
+  const seq = keys.filter((k, i) => keys.indexOf(k) === i)
+  const want = R7_KEY_ORDER.filter(k => seq.includes(k))
+  if (seq.join(',') !== want.join(',')) problems.push('R7: 头部键序不符（实测 ' + seq.join(',') + ' ｜ 期望 ' + want.join(',') + '）')
+  // ⑤ rows= 必须等于实际体行数
+  const bodyCount = raw.filter(l => l.trim() && !l.startsWith('#')).length
+  const rowsEntry = kv.find(x => x.key === 'rows')
+  if (rowsEntry) {
+    if (!/^\d+$/.test(rowsEntry.value)) problems.push('R7: rows= 非数字: ' + rowsEntry.value)
+    else if (Number(rowsEntry.value) !== bodyCount) problems.push('R7: rows= 与实际体行数不符（声明 ' + rowsEntry.value + ' ｜ 实际 ' + bodyCount + '）')
+  }
+  // ⑥ 值形态：generated-at 固定 <YYYY-MM-DDTHH:mm:ss>+08:00；ledger-md5 32 位小写 hex
+  const ga = kv.find(x => x.key === 'generated-at')
+  if (ga && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/.test(ga.value)) problems.push('R7: generated-at 形态不符: ' + ga.value)
+  const lm = kv.find(x => x.key === 'ledger-md5')
+  if (lm && !/^[0-9a-f]{32}$/.test(lm.value)) problems.push('R7: ledger-md5 不是 32 位小写 hex: ' + lm.value)
+  return problems
+}
+
 function parseBaseline(text) {
   const rows = []
   const problems = []
   const seen = new Set()
   const raw = text.replace(/^\uFEFF/, '').split(/\r?\n/)
+  // R7 头部六断言在「# 跳过」**之前**（B3）：先验头部，再解析体行。
+  for (const p of checkBaselineHeader(raw)) problems.push(p)
   for (let i = 0; i < raw.length; i += 1) {
     const line = raw[i]
     if (!line.trim() || line.trimStart().startsWith('#')) continue
@@ -359,7 +419,11 @@ function runSelftest() {
     {
       const s = stage('n2')
       const foreignId = 'm-selftest-unknown-' + process.pid
-      writeFileSync(s.base, baselineText.replace(/\s*$/, '') + '\n' + foreignId + '\tR4\n')
+      // 夹具必须「除待测缺陷外其余全合法」：B3 起基线头有 R7 断言（rows= 必须等于体行数），
+      // 只追加一行而不改 rows= 会让 R7 先红 ⇒ 测到的就不是「台账外 id」这一支了（D586 教训：假证据）。
+      const bodyCount = baselineText.split('\n').filter(l => l.trim() && !l.startsWith('#')).length
+      const withHeader = baselineText.replace(/^# rows=\d+$/m, '# rows=' + (bodyCount + 1)).replace(/\s*$/, '')
+      writeFileSync(s.base, withHeader + '\n' + foreignId + '\tR4\n')
       const r = runChecker(['--ledger', s.led, '--repo', SELF_ROOT, '--baseline', s.base])
       const ok = r.status === 4
         && /未知 id|unknown/i.test(r.out)
