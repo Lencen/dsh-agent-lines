@@ -2,13 +2,23 @@
 
 English | [中文](CHANGELOG.md)
 
-## 0.15.1 (in development, unreleased)
+## 0.15.1 (2026-12-02)
 
-> **In development**: this release **fixes criteria defects only (13 items + probe selftest ⑭)**; no product behaviour change.
+> **Scope (user decision, 2026-12-01 21:2x)**: a **feature release** — criteria defect fixes **plus the next planned features**, shipped together.
+> User's wording: "do not release it; give the 0.15.1 number to the feature release coming later" ⇒ 0.15.1 is no longer internal-fixes-only.
 > **Release timing**: after 0.15.0 is on npm — 0.15.1 must not appear on npm before 0.15.0.
 > **Version bumped, package can be built**; `docs/market-index.json` and README "current release" **still say 0.15.0** (unreleased must not be listed early — see the 0.15.0 market-index fake-entry lesson).
 
-### Criteria defect fixes
+### What you can see (business view, start here)
+
+**1. A stuck turn is now visible.** Previously you could only see how many messages were in flight, not whether the agent was thinking or stuck. Each line now reports a state: thinking / stuck / idle / unknown. Threshold is configurable (`turnStuckThresholdMs`, default 2 minutes); when the evidence is missing it says `unknown` instead of guessing. No schema change — these are derived fields, no migration required.
+
+**2. No more waiting out a busy peer.** When the peer is busy (not an error), the retry gap drops from up to 60s to 5s. Within the first 2 minutes of continuous busy it keeps retrying instead of giving up, so messages that could still arrive are not dropped; only past 2 minutes does it terminate and record why. Both values are configurable (`busyBackoffMs` / `busyRetryBudgetMs`).
+
+**3. Heartbeats no longer write for nothing.** Previously every poll tick (default 0.5s) renewed the lease — about twice per second. Now it skips the write while the last successful renewal is under 10s old. A failed heartbeat is still retried on the very next tick — throttling never swallows errors. Skips are counted and logged.
+
+### 1. Criteria defect fixes (internal trust, user-invisible)
+
 
 **P0-A silent type (looks judged but isn't)**
 
@@ -50,10 +60,66 @@ English | [中文](CHANGELOG.md)
 | In progress | ① ② ④ ⑤ (P0-A) |
 | Pending | ③ ⑦ ⑨ ⑫ ⑭ |
 
+### 2. Features (user-visible — the feature-release body)
+
+> Source: Lead work order "0.15.1 second batch" issued 2026-12-01 17:24 (original text in the MACS messages table).
+> **Status: none started** (as of 2026-12-01 21:3x, dev tree has no matching changes).
+
+#### P2-B Distinguish "thinking" from "stuck" (zero migration)
+
+**Problem**: `line_list` / `line_status` only report liveness — **they cannot tell "working" from "hung"**.
+
+**Approach** (zero migration — no DB columns, because DSH does not expose turn start/end events; adding a column would fabricate data):
+
+```text
+Line-level derived fields (derived area only; do not touch the ...line spread):
+  inFlight          = count of messages in state='claimed' for that line
+  oldestClaimAgeMs  = now - claimed_at of the oldest claimed message; null if none
+
+turnState decision:
+  inFlight > 0 and oldestClaimAgeMs <= threshold  -> 'thinking'
+  inFlight > 0 and oldestClaimAgeMs >  threshold  -> 'stuck'
+  inFlight = 0                                    -> 'idle'
+  no claimed but live=true and user is talking     -> 'unknown' (explicitly undecidable, never guess)
+Threshold must come from config, never hard-coded; name it apart from stalledThresholdMs.
+```
+
+#### P5 Short fixed backoff for agent-busy
+
+**Problem**: `backoffMs = min(60000, 1000*2^(attempts-1))` is generic exponential backoff. agent-busy means "the other side is busy, not an error"; long backoff pushes the message out 60s.
+
+**Approach**: agent-busy uses a fixed short backoff (5s, config-overridable); all other errors keep exponential backoff.
+
+#### P6 Throttle heartbeat writes (without swallowing errors)
+
+**Problem**: DeliveryLoop calls `store.heartbeat` on every tick (pollMs default 500) ⇒ **two heartbeat writes per second**.
+
+**Approach**: throttle — skip if less than `leaseTtlMs/3` since the last successful write; **but failed heartbeats must still be retried every tick** (throttle successful writes only, never swallow errors).
+
+#### Criteria (each must go red and green, plus a reverse test)
+
+| Item | Criteria | Reverse |
+|---|---|---|
+| P2-B | J-T1 claimed past threshold → `stuck`; J-T2 within threshold → `thinking`; J-T3 no claimed → `idle`; J-T4 undecidable → `unknown` and **must not** return thinking/stuck | Remove claimed_at check → J-T1 must go red |
+| P5 | J-P5-1 consecutive agent-busy next_attempt_at interval stable at ~5s instead of 1/2/4s | Restore generic backoff → J-P5-1 must go red |
+| P6 | J-P6-1 heartbeat writes within 30s ≤ 11 (leaseTtlMs=30000), currently ~60; J-P6-2 after a heartbeat write throws, the next tick must still retry | Remove throttle → J-P6-1 must go red |
+
+#### Discipline
+
+```text
+Zero migration (no schema / user_version change in this batch);
+do not rename the live field; do not count hibernating or retired as stuck;
+do not change pollMs/leaseTtlMs defaults to buy a green.
+```
+
 ### Source
 
 See `plugin-team/CRITERIA-DEFECTS-0.15.1.md` (13 items, commit `402cff9`);
 reverse evidence: `plugin-team/verification/F2-REVERSE-EVIDENCE-2026-12-01.md` (commit `27ac9ec`).
+
+### Known gaps
+
+- `docs/market-index.json` still says **0.14.2** (0.15.0 never entered the npm index); that file reflects **npm publish fact** and follows the npm-side release — **untouched by this release**.
 
 ## 0.15.0 (2026-12-01, pending release)
 

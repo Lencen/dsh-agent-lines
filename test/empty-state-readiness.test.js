@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -169,6 +169,34 @@ const REVERSE_MUTATIONS = {
     file: 'scripts/check-docs-consistency.mjs',
     from: "    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })\n    console.log('SKIP C14b release claims match tag (no git tag available)')",
     to: "    // （反向 R-②：C14b SKIP 场景已删）",
+  },
+  16: {
+    name: 'R-⑫ --json 的 failures 键被删（取证接口退化复现）',
+    expect: 'F12 的 failures 键存在性断言独自红',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures,",
+    to: "  if (jsonOut) console.log(JSON.stringify({ checks, contentFailures,",
+  },
+  17: {
+    name: 'R-⑦ 空集显式信号块被删（回退误导性红/裸 PASS）',
+    expect: 'F13 的 RED UNKNOWN_ONLY 断言独自红',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  if (checks === 0) {\n    if (only.length > 0) {\n      console.log('FAIL RED UNKNOWN_ONLY=' + onlyRaw + '（⑦：--only 未命中任何已知判据项，checks=0）')\n    } else {\n      console.log('FAIL RED EMPTY_SET (0 checks)（⑦：空集假绿——0 条判据不得当全部通过）')\n    }\n    anyContent = 1\n    contentFailures.push('RED_EMPTY_SET checks=0' + (only.length > 0 ? ' UNKNOWN_ONLY=' + onlyRaw : ''))\n  }",
+    to: "  // （反向 R-⑦：空集显式信号块已删）",
+  },
+  18: {
+    name: 'R-③ 双结论对账块被删（SKIP+PASS 同名并存复现）',
+    expect: 'F14 的 RED DOUBLE_VERDICT 断言独自红',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^SKIP \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
+    to: "  // （反向 R-③：双结论对账块已删）",
+  },
+  20: {
+    name: 'R-⑨ 锁 liveness cmdline 校验被删（pid 复用白等超时复现）',
+    expect: 'F15 的 CDP_LOCK_TIMEOUT 禁止断言独自红',
+    file: 'scripts/check-empty-state.mjs',
+    from: "          if (holderCmd && !holderCmd.includes('check-empty-state')) alive = false",
+    to: "          // （反向 R-⑨：cmdline liveness 校验已删）",
   },
 }
 
@@ -452,4 +480,63 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   assert.match(res.stdout, /SKIP C14b release claims match tag/, '前提确认：导出树无 .git 时 C14b 必须 SKIP（场景存在性）')
   assert.match(line, /PASS_WITH_SKIPS \(\d+ checks, \d+ skipped\)/, '② 有 SKIP 时必须 PASS_WITH_SKIPS：' + line)
   assert.doesNotMatch(line, /DOCS_CONSISTENCY: PASS \(/, '② 裸 PASS 禁止（SKIP 存在时 PASS 不得作为唯一结论）')
+})
+
+test('F12 ⑫ --json 标准取证接口：四件明文 + checks 从基线件读比对', { timeout: 300_000 }, () => {
+  const { status, output } = runCheck(['--inject=slow-data', '--delay-ms=2000', '--json'])
+  assert.equal(status, 0, '⑫ 慢数据在预算内必须绿\n' + output.slice(-800))
+  const jsonLine = output.split('\n').find((l) => l.startsWith('{'))
+  assert.ok(jsonLine, '⑫ --json 模式必须输出 JSON 行')
+  const json = JSON.parse(jsonLine)
+  assert.ok(Array.isArray(json.failures), '⑫ failures 键必须存在（⑬ 拆域后合并视图；反向 mode16 删键后此断言红）')
+  assert.equal(json.failures.length, 0, '⑫ failures==[]（慢数据在预算内不得产生失败）')
+  assert.ok(Array.isArray(json.readinessTimeout) && json.readinessTimeout.length === 0, '⑫ readinessTimeout==[]')
+  assert.ok(Array.isArray(json.skips), '⑫ skips 键必须存在')
+  assert.equal(json.checks, BASELINE.judged, '⑫ checks 必须等于基线件值（' + BASELINE.judged + '；按树登记，不写死 114）')
+})
+
+test('F13 ⑦ 空集假绿：--only 未命中必须显式 UNKNOWN_ONLY（存在项对照组不得误报）', { timeout: 300_000 }, () => {
+  const bad = runCheck(['--only=E9.9'])
+  assert.equal(bad.status, 1, '⑦ --only 未命中必须红（qa 单点曾 rc=0 裸 PASS；P0-A ① 兜底后已被堵，⑦ 补显式信号）\n' + bad.output.slice(-600))
+  assert.match(bad.output, /FAIL RED UNKNOWN_ONLY=E9\.9/, '⑦ 显式点名（反向 mode17 删块后此断言红）')
+  assert.doesNotMatch(bad.output, /EMPTY_STATE: PASS/, '⑦ 空集不得裸 PASS')
+  const good = runCheck(['--only=E1.1'])
+  assert.equal(good.status, 0, '⑦ 存在项对照组必须正常执行')
+  assert.doesNotMatch(good.output, /RED UNKNOWN_ONLY/, '⑦ 存在项不得误报 UNKNOWN_ONLY')
+  assert.ok(!/checks=0/.test(good.output), '⑦ 存在项 checks>0')
+})
+
+test('F14 ③ 同一 check 名既 SKIP 又 PASS -> RED DOUBLE_VERDICT（Lead 18:48 复现形态）', { timeout: 180_000 }, () => {
+  const EXPORT_TREE = process.env.DSH_DOCS_EXPORT_TREE || '/media/xiaoqi/数据/tmp-work/rel-npm-015-mirror'
+  const exported = join(EXPORT_TREE, 'scripts', 'check-docs-consistency.mjs')
+  const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
+  const src = readFileSync(srcScript, 'utf8')
+  // 构造双结论（Lead 18:48 形态）：C14b 分支 SKIP 后不再互斥，继续 ok —— 同轮两行结论
+  const anchor = "    noteSkip('C14b release claims match tag', 'no git tag available')"
+  assert.equal(src.split(anchor).length - 1, 1, '③ 构造锚必须唯一命中')
+  const broken = src.replace(anchor, anchor + "\n    ok('C14b release claims match tag')")
+  writeFileSync(exported, broken)
+  try {
+    const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
+    assert.equal(res.status, 1, '③ 双结论必须红（无对账时 rc=0 双行并存 = A 改前形态）\n' + (res.stdout || '').slice(-500))
+    assert.match(res.stdout, /FAIL RED DOUBLE_VERDICT C14b release claims match tag/, '③ 必须点名 C14b（反向 mode18 删对账后此断言红）')
+  } finally {
+    // 夹具还原：broken 脚本不得留在导出树（否则污染 F11 的验收对象——07:5x 全量 13/14 的教训）
+    writeFileSync(exported, src)
+  }
+})
+
+test('F15 ⑨ 锁 liveness：holder pid 存活但非本判据进程 -> 必须清理，不得白等超时', { timeout: 240_000 }, () => {
+  // 构造：锁内容=pid 1（init，存活但 cmdline 不含 check-empty-state）——qa「root 属主僵尸锁」的无 root 等价形态
+  // 夹具自清：反向（mode20 删 liveness）时变异版会超时且不清锁 ⇒ finally 必须清，否则残留锁污染后续跑（09:5x 实测踩到）
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', '1', { flag: 'wx' })
+  try {
+    var f15 = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f15
+  assert.equal(status, 0, '⑨ pid 存活但 cmdline 非本判据 ⇒ 僵尸清理后正常跑（A 改前实测 CDP_LOCK_TIMEOUT rc=1）\n' + output.slice(-600))
+  assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, '⑨ 不得白等超时（反向 mode20 删 cmdline 校验后此断言红）')
+  assert.match(output, /INFO 清理僵尸 chrome 锁/, '⑨ 清理必须留痕')
 })

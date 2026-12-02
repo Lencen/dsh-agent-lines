@@ -131,27 +131,62 @@ function gate(tree) {
   return { status: run.status, payload, raw: out + String(run.stderr ?? '') }
 }
 
-test('P3-D：C19 绿（last_seen=step 边界 / lastActivityAt=消息层 已写进两份 PROTOCOL + AGENTS 交叉引用）', { timeout: 600_000 }, () => {
+// ⑰ 拆 C19（QA 09:3x）：C19 单项判定与「门禁整体 rc」解耦——整体红（如版本对齐存量）不得挟持 C19 单项的证明；
+// 各自能单独红：C19 内容坏 ⇒ 只有 C19 用例红；别的 check 坏 ⇒ 只有整体用例红。
+test('P3-D：C19 单项绿（与门禁整体 rc 解耦；last_seen=step 边界 / lastActivityAt=消息层 已写进两份 PROTOCOL + AGENTS 交叉引用）', { timeout: 600_000 }, () => {
   const result = gate(TREE)
-  assert.equal(result.status, 0, '文档门禁必须 rc=0；输出=' + result.raw.slice(-800))
   const c19 = (result.payload?.checks ?? []).find(check => String(check.name).includes('C19'))
   assert.ok(c19 !== undefined, '门禁输出里必须存在 C19 这一项')
-  assert.equal(c19.pass, true, 'C19 必须绿；detail=' + JSON.stringify(c19.detail))
+  assert.equal(c19.pass, true, 'C19 必须绿（单项判定，不看整体 rc）；detail=' + JSON.stringify(c19.detail))
 })
 
-test('P3-D 反向：删掉「时间字段口径」整节 -> C19 必红、门禁 rc!=0（外部副本，正向跑时也执行）', { timeout: 600_000 }, () => {
+test('P3-D：门禁整体 rc==0（独立用例；版本对齐存量红期间此用例红，发布线对齐后自动转绿——不挟持 C19 单项）', { timeout: 600_000 }, () => {
+  const result = gate(TREE)
+  assert.equal(result.status, 0, '文档门禁必须 rc=0；输出=' + result.raw.slice(-800))
+})
+
+test('P3-D 反向：反转 C19 锚点句（句级）-> C19 必红且 delta 恰 1 条、门禁 rc!=0（外部副本，正向跑时也执行）', { timeout: 600_000 }, () => {
   const dir = localTmp('agent-lines-w12-reverse-')
   copyTree(dir)
   const doc = join(dir, 'docs', 'PROTOCOL.md')
   const source = readFileSync(doc, 'utf8')
-  const anchor = '## 时间字段口径（0.14.4+，P3-D）'
+  // ⑰ 句级突变（删整节会顺带打断 C3 zh/en h2 parity，不满足「只有 C19 新红」）：只反转 C19 锚点句含义，结构不动
+  const anchor = '`lines.last_seen`（库字段）= **step 边界**'
   assert.equal(source.split(anchor).length - 1, 1, '变异锚点必须唯一命中')
-  const start = source.indexOf(anchor)
-  const nextHead = source.indexOf('\n## ', start + 10)
-  assert.notEqual(nextHead, -1, '必须找到下一个二级标题作为截断点')
-  writeFileSync(doc, source.slice(0, start) + source.slice(nextHead + 1))
+  // ⑰ delta 反向：改坏 C19 单项 ⇒ 相对未变异副本，**只有 C19 那条新红**（与存量红解耦：存量红两条跑都在，不计入 delta）
+  const failSet = (r) => new Set((r.payload?.checks ?? []).filter(c => !c.pass).map(c => c.name))
+  const baseline = gate(dir)
+  const before = failSet(baseline)
+  assert.equal((baseline.payload?.checks ?? []).find(c => String(c.name).includes('C19'))?.pass, true, '未变异副本里 C19 必须绿（否则 delta 无意义）')
+  writeFileSync(doc, source.replace(anchor, () => '`lines.last_seen`（库字段）= **消息层**'))
   const result = gate(dir)
+  const after = failSet(result)
   const c19 = (result.payload?.checks ?? []).find(check => String(check.name).includes('C19'))
   assert.equal(c19?.pass, false, '删掉该节后 C19 必须红；' + JSON.stringify(c19))
+  const newlyRed = [...after].filter(n => !before.has(n))
+  assert.equal(newlyRed.length, 1, '⑰ 必须恰有一条新红（实测：' + JSON.stringify(newlyRed) + '）')
+  assert.match(newlyRed[0], /C19/, '⑰ 新红必须是 C19（实测：' + newlyRed[0] + '）')
   assert.notEqual(result.status, 0, '删掉该节后门禁必须非 0 退出；实际 rc=' + result.status)
+})
+
+// ⑰-D1 反向（manager 09:40 裁定 A）：D1 取样口径修正的正反两证——
+test('P3-D ⑰-D1 反向：DSH_ 前缀 env 不被当错误码索取表行；真错误码缺表必红', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-d1-reverse-')
+  copyTree(dir)
+  // 场景 1：造 DSH_ 前缀的 LINE_ 形态 env ⇒ D1 必须不红（不得逼人把配置塞进错误码表 = D845 族）
+  const toolsPath = join(dir, 'lib', 'tools.js')
+  writeFileSync(toolsPath, readFileSync(toolsPath, 'utf8') + '\nexport const D1_PROBE = process.env.DSH_LINE_FAKE_ENV_PROBE\n')
+  const r1 = gate(dir)
+  const d1 = (r1.payload?.checks ?? []).find(c => String(c.name).includes('D1'))
+  assert.equal(d1?.pass, true, 'DSH_ 前缀 env 不得被 D1 当错误码索取表行；' + JSON.stringify(d1))
+  // 场景 2：真错误码从 zh 表删行 ⇒ D1 必红且点名 missing in zh
+  const proto = join(dir, 'docs', 'PROTOCOL.md')
+  const src = readFileSync(proto, 'utf8')
+  const row = '| LINE_LIMIT | line_create 会超过 maxLines |'
+  assert.equal(src.split(row).length - 1, 1, '夹具锚点必须唯一命中')
+  writeFileSync(proto, src.replace(row + '\n', ''))
+  const r2 = gate(dir)
+  const d12 = (r2.payload?.checks ?? []).find(c => String(c.name).includes('D1'))
+  assert.equal(d12?.pass, false, '真错误码缺表必须红；' + JSON.stringify(d12))
+  assert.match(String(d12?.detail ?? ''), /missing in zh: LINE_LIMIT/, '必须点名 missing in zh: LINE_LIMIT')
 })

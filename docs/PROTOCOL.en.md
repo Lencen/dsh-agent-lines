@@ -122,6 +122,12 @@ Three time-ish fields are often mistaken for one; they are not:
 
 0.14.4 does **not** provide a "current turn duration" field (P2-B is 0.14.5): so "thinking" and "stuck" cannot be told apart; use `health` + `stalledForMs` + `leaseLive` together and never back-derive from `last_seen`.
 
+**Since 0.15.1 (P2-B landed)**: `line_messages` returns a read-only `turn` derived block (zero migration) — `inFlight` (number of claimed messages), `oldestClaimAgeMs` (age of the oldest claim; `null` when nothing is in flight, not 0), and a four-state `turnState`:
+
+- `idle` = nothing claimed; `thinking` = oldest claim below the threshold; `stuck` = at/above the threshold (it only means "unchanged past the threshold", not a diagnosis).
+- `unknown` = **explicitly un-judgeable**: when every claimed row has a NULL `claimed_at` (event source broken) or the query fails, the state is unknown — it must **not** be guessed as idle.
+- Stuck threshold: env `DSH_LINE_TURN_STUCK_MS`, **default 120000** (ms); override via that env or config `turnStuckThresholdMs`.
+
 ## Line lifecycle (since 0.3.6; hibernation added in 0.10.0)
 
     line_retire({ line, reason? })

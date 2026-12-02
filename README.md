@@ -6,7 +6,7 @@
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前发布：v0.15.0（2026-12-01；回退位 v0.14.3）——0.15.0 = 0.14.4 与 0.14.5 合并发布（叫醒/重启/投递三态 + 机制台账随包 + 基线棘轮）；详见 CHANGELOG；回退位 v0.14.3（页面加载期不再误报「没有数据」+ 自救说明）。
+> 当前发布：v0.15.1（2026-12-02；回退位 v0.15.0）——0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG；回退位 v0.15.0（叫醒/重启/投递三态 + 机制台账随包 + 基线棘轮）。
 
 > DeepSeek Harness 社区插件，不是 DeepSeek 官方产品。
 
@@ -195,6 +195,13 @@ L1 管理线会话（用户只说目标）
 已知会坏的地方与待修缺口：[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 
 ## 版本能力与业务场景
+
+### 0.15.1：卡死能看见、对方忙时不再白等、心跳不再白写（已发布 2026-12-02）
+
+- 卡死可见：`line_list` / `line_status` 新增派生 `turn.turnState` —— `thinking` / `stuck` / `idle` / `unknown`（显式不可判，不猜）；阈值 `turnStuckThresholdMs`（默认 120000，env `DSH_LINE_TURN_STUCK_MS` 可覆盖）；零迁移。
+- 忙时不白等：`session/agent-busy` 走短退避，`busyBackoffMs` 默认 5000、`busyRetryBudgetMs` 默认 120000 —— 连续忙 2 分钟内每 5 秒重试、不判死，超时转终态并记录原因。
+- 心跳不白写：距上次成功续约不足 `leaseTtlMs/3`（默认 10 秒）跳过写入，跳过次数有计数出口日志；心跳失败不节流，下一 tick 必重试。
+- 无 schema / protocol 变更；工具数 **28**（与 0.15.0 相同，无增减）；schema v15、protocolVersion 0.4 不变。
 
 ### 0.15.0：叫醒不再假成功、发送带投递三态 + 机制台账随包（已发布 2026-12-01；npm 周四）
 
@@ -714,7 +721,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.0`（2026-12-01；回退位 `0.14.3`）（维护期）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.15.1`（2026-12-02；回退位 `0.15.0`）（维护期）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 

@@ -348,6 +348,9 @@ const PAIRS = [
   else ok('C14c market-index self-consistent (' + miValues[0] + ' <= package.json ' + pkgVersion + ')')
 }
 
+// ③ RED_DOUBLE_VERDICT：SKIP 结论登记表——输出前与 checks 按名对账，同名既 SKIP 又 PASS ⇒ 直接红。
+const skipNames = new Set()
+const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + name + ' (' + detail + ')') }
 // ---------- C14b 发布声明 == 最高 git tag（防"未发布却说已发布"） ----------
 {
   const released = (read('docs/index.html').match(/最新版本：<b>v(\d+\.\d+\.\d+)<\/b>/) || [])[1] ?? null
@@ -358,7 +361,7 @@ const PAIRS = [
   } catch { tags = [] }
   if (tags.length === 0) {
     checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })
-    console.log('SKIP C14b release claims match tag (no git tag available)')
+    noteSkip('C14b release claims match tag', 'no git tag available')
   } else if (released === null) {
     fail('C14b release claims match tag', 'no released version parsed from docs/index.html')
   } else if (released !== tags[0]) {
@@ -371,7 +374,9 @@ const PAIRS = [
 // ---------- D1 错误码表覆盖（代码 ↔ 中英表三向一致） ----------
 {
   const codeSrc = read('lib/tools.js') + read('lib/store.js') + read('lib/index.js') + read('lib/protocol.js') + read('lib/delivery.js') + read('lib/team-workspace.js') + read('lib/capabilities.js') + read('bin/dsh-agent-lines.js')
-  const codeSet = new Set([...codeSrc.matchAll(/LINE_[A-Z0-9_]+/g)].map(m => m[0]).filter(c => c !== 'LINE_RE'))
+  // ⑰-D1 修正（manager 09:40）：(?<!DSH_) 排除环境变量名——DSH_LINE_TURN_STUCK_MS 的子串 LINE_TURN_STUCK_MS 是配置项不是错误码，
+  // 不得要求进错误码表（否则逼人用填充污染表 = D845 族）；DSH_ 开头 = 配置口径。
+  const codeSet = new Set([...codeSrc.matchAll(/(?<!DSH_)LINE_[A-Z0-9_]+/g)].map(m => m[0]).filter(c => c !== 'LINE_RE'))
   const tableSet = (p) => new Set(read(p).split('\n').filter(l => l.startsWith('|')).flatMap(l => [...l.matchAll(/LINE_[A-Z0-9_]+/g)].map(m => m[0])))
   const zh = tableSet('docs/PROTOCOL.md')
   const en = tableSet('docs/PROTOCOL.en.md')
@@ -588,6 +593,14 @@ const json = process.argv.includes('--json')
 if (json) {
   console.log(JSON.stringify({ ok: failures.length === 0, checks, failures }, null, 1))
 } else {
+  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。
+  // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。
+  for (const c of checks) {
+    if (c.pass && !/^SKIP \(/.test(c.detail || '') && skipNames.has(c.name)) {
+      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')
+      failures.push('DOUBLE_VERDICT ' + c.name)
+    }
+  }
   for (const c of checks) console.log((c.pass ? 'PASS ' : 'FAIL ') + c.name + (c.detail ? '  ' + c.detail : ''))
   console.log('')
   // ② RED_SILENT_SKIP：有 SKIP 却仍裸 PASS = 静默跳过（release 实测 C14b 形态）。

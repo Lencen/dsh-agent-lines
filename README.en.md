@@ -6,7 +6,7 @@ English | [中文](README.md)
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> Current release: v0.15.0 (2026-12-01; fallback v0.14.3) — 0.15.0 merges the former 0.14.4 and 0.14.5 scopes (wake/restart/delivery three-state + mechanism ledger shipped with the package + baseline ratchet), see CHANGELOG; fallback v0.14.3 (no false "no data" while loading + documented workaround).
+> Current release: v0.15.1 (2026-12-02; fallback v0.15.0) — 0.15.1 = three visible changes (see a stuck turn / no waiting out a busy peer / no wasted heartbeats) + 13 internal criteria fixes, see CHANGELOG; fallback v0.15.0 (wake/restart/delivery three-state + mechanism ledger shipped with the package + baseline ratchet).
 
 > Community plugin for DeepSeek Harness. Not an official DeepSeek product.
 
@@ -195,6 +195,13 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ## What each version adds (business scenarios)
 
+### 0.15.1: see a stuck turn, no waiting out a busy peer, no wasted heartbeats (released 2026-12-02)
+
+- Stuck turn visible: `line_list` / `line_status` gain derived `turn.turnState` — `thinking` / `stuck` / `idle` / `unknown` (explicitly not judged, no guessing); threshold `turnStuckThresholdMs` (default 120000, overridable via env `DSH_LINE_TURN_STUCK_MS`); zero migration.
+- No waiting out a busy peer: `session/agent-busy` uses a short backoff — `busyBackoffMs` default 5000, `busyRetryBudgetMs` default 120000: retry every 5s for up to 2 minutes instead of giving up, then terminate with the reason recorded.
+- No wasted heartbeats: writes are skipped while the last successful renewal is under `leaseTtlMs/3` (10s by default); skips are counted and logged. Heartbeat failures are never throttled — the next tick retries.
+- No schema / protocol change; tool count **28** (unchanged from 0.15.0); schema v15, protocolVersion 0.4 unchanged.
+
 ### 0.15.0: wake no longer pretends to succeed, sends report delivery state, mechanism ledger shipped with package (released 2026-12-01; npm Thursday)
 
 - `line_wake` separates three outcomes: really woken / needs restart (with a reason code) / already awake. `already` only means a repeated call; read `action` for the current state.
@@ -227,11 +234,11 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 - done/in-progress = message-terminal approximation, not task completion state (D6 in KNOWN_ISSUES)
 - Gates: views-smoke V11-V40, board-scripts B13+, bento covers new containers, docs 19 (C15)
 
-### 0.13.0：Board 2.0 完整对齐（已发布 2026-11-14）
+### 0.13.0: Board 2.0 fully aligned (released 2026-11-14)
 
-- 总览 5 独立区块（目标+计划双栏 / 工作流 7 阶段 / 节奏 / L1.5 独立 section）；组织页角色与 agent（不挂 L3）；任务页 L1.5→L2 分组；大任务详情 v2 八分区；成员页 v2。
-- 全站 Board 2.0 tokens + 窄屏 390；旧样式零残留；BOARD2 默认 on，显式 off 回退 0.12.0 旧视图（legacy 冻结）。
-- 无 schema / protocol 变更；工具数 27。
+- Overview: 5 independent blocks (goals + plans two-column / workflow 7 stages / cadence / standalone L1.5 section); org page roles & agents (no L3); task page L1.5→L2 grouping; large work-item detail v2 with eight sections; member page v2.
+- Board 2.0 tokens site-wide + 390px narrow screens; no legacy styles left; BOARD2 on by default, explicit off falls back to the 0.12.0 legacy view (frozen).
+- No schema / protocol change; tool count 27.
 
 ### 0.12.0: Board enhancements (L1.5 list / standalone detail / member page / 4 metrics) + line-task layering (historical; fallback for 0.13.0; from 0.14.0 the fallback is 0.13.0)
 
@@ -704,7 +711,7 @@ This is transport-level protection. It does not guarantee that two agents will n
 
 ## Status
 
-Current release `0.15.0` (2026-12-01; fallback `0.14.3`) (maintenance phase). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
+Current release `0.15.1` (2026-12-02; fallback `0.15.0`) (maintenance phase). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
 
 ## Credits
 

@@ -236,20 +236,39 @@ async function acquireLock (timeoutMs) {
   const started = Date.now()
   for (;;) {
     try {
-      writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' })
+      // ⑨：锁内容 JSON 化（pid/startedAt/tree/argv）——事后可归因，不再只写裸 pid（旧格式数字仍兼容读取）。
+      writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, startedAt: Date.now(), tree: process.cwd(), argv: process.argv.slice(2) }), { flag: 'wx' })
       return () => { try { unlinkSync(LOCK_FILE) } catch {} }
     } catch (e) {
       // 僵尸锁自愈（本次实测踩到）：持锁 pid 已不存在 -> 直接清掉重试，避免一次超时中断把后续门禁全锁死。
-      // 只有「pid 明确不存活」才清；读不到 pid / pid 存活一律按占用等待，不抢别人的锁。
+      // ⑨ liveness 升级：pid 存活还不够 —— /proc/<pid>/cmdline 必须含 check-empty-state，
+      // 否则 pid 被复用（init/系统进程）时会把无关进程当 holder 白等整个 CDP_LOCK_TIMEOUT。
       let holder = -1
-      try { holder = Number(String(readFileSync(LOCK_FILE, 'utf8')).trim()) } catch {}
+      let holderCmd = ''
+      try {
+        const raw = String(readFileSync(LOCK_FILE, 'utf8')).trim()
+        try { const j = JSON.parse(raw); holder = Number(j.pid); holderCmd = String(j.argv || []).join(' ') } catch { holder = Number(raw) }
+      } catch {}
       if (Number.isInteger(holder) && holder > 0) {
         let alive = true
         try { process.kill(holder, 0) } catch (err) { alive = err.code === 'EPERM' }
+        if (alive) {
+          try { holderCmd = readFileSync('/proc/' + holder + '/cmdline', 'utf8').replace(/\0/g, ' ') } catch { /* /proc 读不到按存活处理 */ }
+          if (holderCmd && !holderCmd.includes('check-empty-state')) alive = false
+        }
         if (!alive) {
-          try { unlinkSync(LOCK_FILE) } catch {}
-          console.log('INFO 清理僵尸 chrome 锁（持锁 pid=' + holder + ' 已不存在）：' + LOCK_FILE)
-          continue
+          try {
+            unlinkSync(LOCK_FILE)
+            console.log('INFO 清理僵尸 chrome 锁（持锁 pid=' + holder + ' 已不存在或非本判据进程）：' + LOCK_FILE)
+            continue
+          } catch (err) {
+            // ⑨：删不掉必须显式报（root 属主锁 EPERM/EACCES），不许静默吞掉转 90s 超时。
+            if (err.code === 'EPERM' || err.code === 'EACCES') {
+              console.log('FAIL RED LOCK_STALE_UNREMOVABLE holder=' + holder + '（⑨：僵尸锁删不掉 ' + err.code + '，需 root 清理 ' + LOCK_FILE + '）')
+              process.exit(1)
+            }
+            throw err
+          }
         }
       }
       if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
@@ -915,9 +934,22 @@ try {
   // ⑬ RED_COUNT_DENOM：分子分母不同域（旧 failures 混 content/collect/selftest，checks 只算内容格）⇒ 拆两行，各数各的域
   let anyContent = contentFailures.length
   const anyCollect = collectFailures.length + selftestFailures.length
+  // ⑦ RED_EMPTY_SET：空集不得当「全部通过」。checks=0 分流两种显式信号（优先于 ① 兜底，报错可读不误导）：
+  //   --only 非空 ⇒ RED UNKNOWN_ONLY=<list>（未命中任何已知判据项）
+  //   --only 为空 ⇒ RED EMPTY_SET (0 checks)（真·空集假绿）
+  if (checks === 0) {
+    if (only.length > 0) {
+      console.log('FAIL RED UNKNOWN_ONLY=' + onlyRaw + '（⑦：--only 未命中任何已知判据项，checks=0）')
+    } else {
+      console.log('FAIL RED EMPTY_SET (0 checks)（⑦：空集假绿——0 条判据不得当全部通过）')
+    }
+    anyContent = 1
+    contentFailures.push('RED_EMPTY_SET checks=0' + (only.length > 0 ? ' UNKNOWN_ONLY=' + onlyRaw : ''))
+  }
   // ① RED_JUDGED_DROP：judged 少于基线且无时序/跳页/任何域红 ⇒ 静默丢判，fail-closed 直接红
-  //（防未来新增 continue 路径重蹈 feb520e:549-553；BASELINE_JUDGED=0 可关，子集跑逃生阀）
-  if (BASELINE_JUDGED > 0 && checks < BASELINE_JUDGED && readinessTimeout.length === 0 && timingSkipped.length === 0 && anyContent === 0 && anyCollect === 0) {
+  //（防未来新增 continue 路径重蹈 feb520e:549-553；BASELINE_JUDGED=0 可关；checks=0 已由 ⑦ 显式接管；
+  //  --only 子集跑 judged 天然 < 基线，不属「静默丢判」，由 ⑦ UNKNOWN_ONLY 反向覆盖，故 only 非空时不触发）
+  if (BASELINE_JUDGED > 0 && only.length === 0 && checks > 0 && checks < BASELINE_JUDGED && readinessTimeout.length === 0 && timingSkipped.length === 0 && anyContent === 0 && anyCollect === 0) {
     const drop = 'RED_JUDGED_DROP judged=' + checks + ' < 基线 ' + BASELINE_JUDGED + ' 且无任何跳页/时序信号（静默丢判）'
     anyContent = 1
     contentFailures.push(drop)
@@ -967,7 +999,9 @@ try {
   if (contentFailures.length + collectFailures.length + selftestFailures.length > 0) {
     console.log('EMPTY_STATE_FAIL_DETAIL: content=' + JSON.stringify(contentFailures) + ' collect=' + JSON.stringify(collectFailures) + ' selftest=' + JSON.stringify(selftestFailures))
   }
-  if (jsonOut) console.log(JSON.stringify({ checks, contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
+  // ⑫ --json 定为标准取证接口：四件明文 checks/failures/skips/readinessTimeout。
+  // failures = ⑬ 拆域三数组的合并视图（保留三域字段不删，⑫ 字面口径回归 feb520e:860）。
+  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
   // ⑥：超支轮也算红（UNRELIABLE 整轮不得 PASS——含超支后 predicate 才真的场景）。
   process.exitCode = (contentFailures.length + collectFailures.length + selftestFailures.length > 0 || budgetOverrun.length > 0 || readinessTimeout.length > 0) ? 1 : 0

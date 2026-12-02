@@ -114,6 +114,12 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
 
 0.14.4 **不提供**「当前 turn 已持续多久」字段（P2-B 属 0.14.5）：因此无法区分「正在思考」与「已卡死」，只能靠 `health` + `stalledForMs` + `leaseLive` 组合判断，不得用 `last_seen` 反推。
 
+**0.15.1 起（P2-B 落地）**：`line_messages` 输出 `turn` 派生块（只读，零迁移）——`inFlight`（claimed 条数）、`oldestClaimAgeMs`（最老认领距现在多久；无在途认领时为 `null`，不是 0）、`turnState` 四态：
+
+- `idle` = 无在途认领；`thinking` = 最老认领 < 阈值；`stuck` = ≥ 阈值（只说明「超过阈值没动」，不诊断原因）。
+- `unknown` = **显式不可判**：claimed 行的 `claimed_at` 全 NULL（事件源断裂）或查询失败时落 unknown，**不许猜成 idle**。
+- 卡死阈值：env `DSH_LINE_TURN_STUCK_MS`，**默认 120000**（毫秒）；覆盖方式 = 设该 env，或 config `turnStuckThresholdMs`。
+
 ## 线生命周期（0.3.6 起，0.10.0 增休眠）
 
     line_retire({ line, reason? })
