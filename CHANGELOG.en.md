@@ -120,6 +120,7 @@ reverse evidence: `plugin-team/verification/F2-REVERSE-EVIDENCE-2026-12-01.md` (
 ### Known gaps
 
 - `docs/market-index.json` still says **0.14.2** (0.15.0 never entered the npm index); that file reflects **npm publish fact** and follows the npm-side release — **untouched by this release**.
+- **(2026-12-04 update, same commit)** Done: after npm 0.15.0 / 0.15.1 went live, both market-index files moved to **0.15.1**, with real npm publishTimestamps (0.15.0=1796355176, 0.15.1=1796355783).
 
 ## 0.15.0 (2026-12-01, pending release)
 
