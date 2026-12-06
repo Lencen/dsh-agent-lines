@@ -8,13 +8,15 @@ GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
 > 当前发布：v0.15.1（2026-12-02；回退位 v0.15.0）——0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG；回退位 v0.15.0（叫醒/重启/投递三态 + 机制台账随包 + 基线棘轮）。
 
+> **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
+
 > DeepSeek Harness 社区插件，不是 DeepSeek 官方产品。
 
 > **100% Vibe Coding、维护期。**
 >
 > 范围与稳定面见 [使用边界](docs/USAGE-BOUNDARY.md)：负责长期角色/消息/交接/只读看板；不负责 DAG、跨机、多团队。
 
-DSH 的 super agent 平替插件。
+DSH Agent的会话团队，将多个会话组织成一个团队，由负责人会话进行统筹管理。
 
 你不用每次新开会话、手动把背景复制给几个 agent。让一个负责人 agent 带一支长期协作的团队：每个成员有名字、各负责一块，任务和消息不会丢，结果由负责人汇总给你。
 
@@ -424,6 +426,12 @@ L1 管理线会话（用户只说目标）
 
 ### 手动安装
 
+市场页一键安装（与 dsh.so 页面命令一致）：
+
+    dsh plugin --profile web add dsh-agent-lines@0.15.1
+
+把 `web` 换成你实际使用的 profile；安装后必须重启 DSH Web（见下）。
+
 一条命令安装（推荐，不需要自己找 profile）：
 
     curl -fsSL https://raw.githubusercontent.com/Lencen/dsh-agent-lines/main/install.sh -o install.sh
@@ -435,7 +443,7 @@ L1 管理线会话（用户只说目标）
 
 离线或 npm 不可用时，用本地 tarball：
 
-    bash install.sh ./dsh-agent-lines-0.14.1.tgz
+    bash install.sh ./dsh-agent-lines-0.15.1.tgz
 
 安装并重启后，不写配置也可以直接使用；需要固定管理线/worker 时，再把下面“管理线配置”粘贴到脚本打印的配置文件。
 

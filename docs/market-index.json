@@ -34,8 +34,8 @@
         "zh": "Agent 线"
       },
       "description": {
-        "en": "Durable, addressable peer messaging lines with team workspaces and a read-only board for DSH agents.",
-        "zh": "DSH agent 的持久化同级消息线：长期角色、团队工作区与只读看板。"
+        "en": "A session team for DSH Agents: organize multiple sessions into one team, coordinated by a lead session.",
+        "zh": "DSH Agent的会话团队，将多个会话组织成一个团队，由负责人会话进行统筹管理。"
       },
       "author": "Lencen",
       "metadata": {
