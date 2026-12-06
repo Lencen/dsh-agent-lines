@@ -128,13 +128,13 @@ const MUTATIONS = {
     edits: [
       {
         label: 'line_team_board: agentTeams 服务未挂载',
-        from: "        if (service === undefined) return { available: false, reason: 'agentTeams service is not mounted', tasks: [], lines: [], inbox: [] }",
-        to: '        if (service === undefined) return { available: true, tasks: [], lines: [], inbox: [] }',
+        from: "          ? teamApiNone('agentTeams service is not mounted')",
+        to: "          ? { available: true, mode: 'none', lead: false, role: 'member', members: [], tasks: [], enabled: null, reason: null }",
       },
       {
         label: 'line_team_board: tryMembership 抛错（服务不可用）',
-        from: '        try { membership = service.tryMembership(exec.agent) } catch (error) { return { available: false, reason: String(error?.message ?? error), tasks: [], lines: [], inbox: [] } }',
-        to: '        try { membership = service.tryMembership(exec.agent) } catch (error) { return { available: true, tasks: [], lines: [], inbox: [] } }',
+        from: '    try { membership = service.tryMembership(caller) } catch (error) { return teamApiNone(String(error?.message ?? error)) }',
+        to: "    try { membership = service.tryMembership(caller) } catch ( error) { return { available: true, mode: 'legacy', lead: false, role: 'member', members: [], tasks: [], enabled: null, reason: null } }",
       },
       {
         label: 'officialTeamOf: 目标会话不 live',

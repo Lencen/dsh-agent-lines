@@ -87,7 +87,7 @@
 
 | 编号 | 缺口 | 现状 / 所需字段 | owner 建议 |
 |---|---|---|---|
-| D1 | work-items 实体契约 | /api/work-items 仍为 stub（available:false）；需 id/title/status/stage/linkedRefs/sourceMessageId/planStartEnd。默认视图已移除示意数据，页面显示未接入（workItems 契约 v0.7） | 插件（契约 v0.7） |
+| D1 | work-items 实体契约 | /api/work-items 仍为 stub（available:false）；需 id/title/status/stage/linkedRefs/sourceMessageId/planStartEnd。默认视图已移除示意数据，页面显示未接入（workItems 契约 v0.7）。**状态：不在 0.15.2，转按需维护期（2026-12-06 D992 P0 裁定）** | 插件（契约 v0.7） |
 | D2 | 逐角色 agent 实例归属 | team-board.members[] 仅 lead、无 line/label 归属；需 line 字段 | macs/官方投影 |
 | D3 | 成员级执行次数 / token | 只能按线（session 级）采样，禁止按线分摊到成员；需成员级 token 投影 | 插件 + DSH 投影 |
 | D4 | 工作时长 / 并行语义 | 无采样时长与并行语义字段 | 插件（采样） |

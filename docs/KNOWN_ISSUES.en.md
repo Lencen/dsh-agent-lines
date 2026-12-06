@@ -87,7 +87,7 @@ For failed messages (until G1 is fixed): `dsh-agent-lines --json tail --line <li
 
 | ID | Gap | Current state / required fields | Suggested owner |
 |---|---|---|---|
-| D1 | work-items entity contract | /api/work-items is still a stub (available:false); needs id/title/status/stage/linkedRefs/sourceMessageId/planStartEnd. Sample data has been removed from the default view; the page now shows "未接入" (workItems contract v0.7) | plugin (contract v0.7) |
+| D1 | work-items entity contract | /api/work-items is still a stub (available:false); needs id/title/status/stage/linkedRefs/sourceMessageId/planStartEnd. Sample data has been removed from the default view; the page now shows "未接入" (workItems contract v0.7). **Status: not in 0.15.2, moved to on-demand maintenance (2026-12-06 D992 P0 ruling)** | plugin (contract v0.7) |
 | D2 | per-role agent ownership | team-board.members[] only has lead, no line/label ownership; needs a line field | macs/official projection |
 | D3 | member-level runs / tokens | only per-line (session-level) sampling; must not be split per member; needs a member-level token projection | plugin + DSH projection |
 | D4 | work duration / parallel semantics | no sampled duration or parallel-semantics field | plugin (sampling) |
