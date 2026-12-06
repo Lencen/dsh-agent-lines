@@ -429,6 +429,45 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   }
 }
 
+// ---------- C20 CHANGELOG 中英状态词互锁（P3/B1 2026-12-06）：同一版本两侧必须同态，一侧改了没跟 = 红 ----------
+// 口径（实测存量形态后定）：标题括号 = 日期 + 可选状态词 + 可选扩展注（0.14.3/0.11.6 有合法复合注）。
+// 词表内词 = 该态；词表外 = unspecified（与真未声明同态面）；同态比对的红锚 = 异态，一侧改了另一侧没跟。
+{
+  const c20Name = 'C20 changelog zh/en state-word parity'
+  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布']
+  const EN_WORDS = ['released', 'pending release', 'unreleased']
+  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased' }
+  const heads = (p) => [...read(p).matchAll(/^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[ \t]*[（(]([^)）]*)[)）]/gm)]
+  const findZh = (raw) => {
+    const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:[，,]\s*)?/, '').trim()
+    for (const w of ZH_WORDS) if (rest.includes(w)) return zhMap[w]
+    return 'unspecified'
+  }
+  const findEn = (raw) => {
+    const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:,\s*)?/, '').trim()
+    for (const w of EN_WORDS) if (rest.includes(w)) return w
+    return 'unspecified'
+  }
+  const hz = heads('CHANGELOG.md').map(m => [m[1], findZh(m[2])])
+  const he = heads('CHANGELOG.en.md').map(m => [m[1], findEn(m[2])])
+  const vz = hz.map(x => x[0]), ve = he.map(x => x[0])
+  if (vz.join(',') !== ve.join(',')) fail(c20Name, '版本序列不一致 zh=' + vz.join(',') + ' en=' + ve.join(',') + '（须同序才可比态；序列本体由 C4 把守）')
+  else {
+    const bad = []
+    for (let i = 0; i < hz.length; i += 1) {
+      const [v, z] = hz[i]
+      const [, e] = he[i]  // P3 修：e 取第二元素（原逗号声明取到整数组）
+      if (z !== e) bad.push(v + ' 状态不同: zh=' + (z === 'unspecified' ? '(未声明)' : z) + ' en=' + (e === 'unspecified' ? '(undeclared)' : e) + '——一侧改了另一侧没跟')
+    }
+    // G-P3-c：互指双向句（互指链接 + 状态词声明句，两侧必须都在——判据与文档互相锚定）
+    const zhText = read('CHANGELOG.md'), enText = read('CHANGELOG.en.md')
+    if (!zhText.includes('](CHANGELOG.en.md') || !zhText.includes('状态词')) bad.push('zh 侧缺互指链接或状态词声明句')
+    if (!enText.includes('](CHANGELOG.md') || !enText.includes('state words')) bad.push('en 侧缺互指链接或状态词声明句')
+    if (bad.length === 0) ok(c20Name + ' (' + vz.length + ' versions, all aligned)')
+    else fail(c20Name, bad.join('; '))
+  }
+}
+
 // ---------- C14b 发布声明 == 最高 git tag（防"未发布却说已发布"） ----------
 {
   const released = (read('docs/index.html').match(/最新版本：<b>v(\d+\.\d+\.\d+)<\/b>/) || [])[1] ?? null

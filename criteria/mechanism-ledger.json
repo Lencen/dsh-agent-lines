@@ -165,6 +165,22 @@
           "how": "DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js",
           "expect": "rc=1，G-P2-a/c 必红（P3-D 次生红如实列；G-P2-b 同 na 形态不独红）",
           "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P2-NPM-TRUTH.md"
+        },
+        {
+          "id": "R-P3-1-state-word-compare-deleted",
+          "kind": "mutation",
+          "subject": "C20 状态词同态比对被删（一侧改了不再红）",
+          "how": "DSH_DOCS_STATE_WORD_REVERSE=1 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P3-a/b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P3-STATE-WORD.md"
+        },
+        {
+          "id": "R-P3-2-state-word-enum-opened",
+          "kind": "mutation",
+          "subject": "C20 词表放开+非法词映射装合法",
+          "how": "DSH_DOCS_STATE_WORD_REVERSE=2 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P3-b 精确红（P3-D/C19/G-P2-c 不扰）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P3-STATE-WORD.md"
         }
       ]
     },

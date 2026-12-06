@@ -17,6 +17,8 @@ import { spawnSync } from 'node:child_process'
 //   DSH_UNVERIFIED_REVERSE=2 node --test test/w12-doc.test.js  # P1（B1）：exit 改回不看 unverified ⇒ G-P1-a 必红
 //   DSH_NPM_TRUTH_REVERSE=1 node --test test/w12-doc.test.js  # P2（B1）：查不到当已发布 ⇒ G-P2-a 必红
 //   DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js  # P2（B1）：registry URL 退回本地不可达 ⇒ G-P2-a/c 必红
+//   DSH_DOCS_STATE_WORD_REVERSE=1 node --test test/w12-doc.test.js  # P3（B1）：状态词比对被删 ⇒ G-P3-a 必红
+//   DSH_DOCS_STATE_WORD_REVERSE=2 node --test test/w12-doc.test.js  # P3（B1）：状态词枚举放开 ⇒ G-P3-b 必红
 // 每模式：副本落外置盘 /media/xiaoqi/数据/tmp-work，断言锚点唯一命中=1，打印 [meta] mode=<n> ｜ copy=…；
 // 未知模式直接 assert 失败（fail-closed，不静默跳过）。
 // ============================================================================
@@ -28,8 +30,10 @@ const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
 const reverseEnvC19 = process.env.DSH_DOCS_CONSISTENCY_REVERSE || ''
 const reverseEnvP1 = process.env.DSH_UNVERIFIED_REVERSE || ''
 const reverseEnvP2 = process.env.DSH_NPM_TRUTH_REVERSE || ''
-assert.ok(!(reverseEnvC19 !== '' && (reverseEnvP1 !== '' || reverseEnvP2 !== '')) && !(reverseEnvP1 !== '' && reverseEnvP2 !== ''), '三族反向开关（DSH_DOCS_CONSISTENCY_REVERSE/DSH_UNVERIFIED_REVERSE/DSH_NPM_TRUTH_REVERSE）不得同时设置（一次只变异一族）')
-const reverseMode = reverseEnvC19 !== '' ? reverseEnvC19 : (reverseEnvP1 !== '' ? reverseEnvP1 : reverseEnvP2)
+const reverseEnvP3 = process.env.DSH_DOCS_STATE_WORD_REVERSE || ''
+const ALL_REVERSE_ENVS = [reverseEnvC19, reverseEnvP1, reverseEnvP2, reverseEnvP3]
+assert.ok(ALL_REVERSE_ENVS.filter(x => x !== '').length <= 1, '四族反向开关（DSH_DOCS_CONSISTENCY_REVERSE/DSH_UNVERIFIED_REVERSE/DSH_NPM_TRUTH_REVERSE/DSH_DOCS_STATE_WORD_REVERSE）不得同时设置（一次只变异一族）')
+const reverseMode = reverseEnvC19 !== '' ? reverseEnvC19 : (reverseEnvP1 !== '' ? reverseEnvP1 : (reverseEnvP2 !== '' ? reverseEnvP2 : reverseEnvP3))
 const tmpDirs = []
 
 // S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
@@ -109,6 +113,26 @@ const NPM_TRUTH_MUTATIONS = {
   },
 }
 
+// P3（B1 2026-12-06）：CHANGELOG 状态词互锁族的变异表（DSH_DOCS_STATE_WORD_REVERSE=1|2）。
+const STATE_WORD_MUTATIONS = {
+  1: {
+    name: 'R-P3-1 状态词比对被删（一侧改了不再红）',
+    expect: 'G-P3-a 必红（断言 C20 红 实际绿）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "      if (z !== e) bad.push(v + ' 状态不同: zh=' + (z === 'unspecified' ? '(未声明)' : z) + ' en=' + (e === 'unspecified' ? '(undeclared)' : e) + '——一侧改了另一侧没跟')",
+    to: "      // 反向R-P3-1：状态比对已删（一侧改了不再红）",
+  },
+  2: {
+    name: 'R-P3-2 状态词枚举放开（非法词装合法）',
+    expect: 'G-P3-b 必红（断言 C20 红 实际绿）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布']\n  const EN_WORDS = ['released', 'pending release', 'unreleased']\n  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased' }",
+    to: "  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '马上发布'] // 反向R-P3-2：枚举放开\n  const EN_WORDS = ['released', 'pending release', 'unreleased', 'very soon']\n  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '马上发布': 'released' }",
+  },
+}
+
 function localTmp(prefix) {
   const base = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
   mkdirSync(base, { recursive: true })
@@ -128,8 +152,8 @@ function copyTree(dir) {
 /** 正向：本树。反向：整树复制到外置盘、打唯一变异、门禁跑副本。 */
 function prepareTree() {
   if (reverseMode === '') return ROOT
-  const mutation = reverseEnvP1 !== '' ? UNVERIFIED_MUTATIONS[reverseEnvP1] : (reverseEnvP2 !== '' ? NPM_TRUTH_MUTATIONS[reverseEnvP2] : REVERSE_MUTATIONS[reverseMode])
-  assert.ok(mutation, '未知的反向开关值（C19 族 1|2；UNVERIFIED 族 1|2；NPM_TRUTH 族 1|2）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1 + ' P2=' + reverseEnvP2)
+  const mutation = reverseEnvP1 !== '' ? UNVERIFIED_MUTATIONS[reverseEnvP1] : (reverseEnvP2 !== '' ? NPM_TRUTH_MUTATIONS[reverseEnvP2] : (reverseEnvP3 !== '' ? STATE_WORD_MUTATIONS[reverseEnvP3] : REVERSE_MUTATIONS[reverseMode]))
+  assert.ok(mutation, '未知的反向开关值（C19/UNVERIFIED/NPM_TRUTH/STATE_WORD 各族 1|2）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1 + ' P2=' + reverseEnvP2 + ' P3=' + reverseEnvP3)
   assertExternalDiskMounted(EXT_BASE)
   // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
   try {
@@ -339,4 +363,69 @@ test('G-P2-c 主仓正常跑 json npmTruth=ok（registry 可达真值形态）',
   assert.equal(result.payload?.npmTruth, 'ok', '可达时 npmTruth=ok；实际=' + JSON.stringify(result.payload?.npmTruth))
   const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
   assert.equal(c14d?.pass, true, 'C14d 主仓必须绿（0.15.1 真在 registry）；' + JSON.stringify(c14d))
+})
+
+// ============================================================================
+// P3（B1 2026-12-06）：CHANGELOG 状态词中英互锁——C20。
+// 夹具链：a=只改 zh 侧 0.15.0 待发布→已发布（en 不跟）⇒ C20 必红；
+// b=中英同时改非法词（马上发布/very soon）⇒ C20 必红（枚举封闭）；
+// c=删 zh 侧状态词声明句 ⇒ C20 必红（互指双向句锚定）。
+// 反向：DSH_DOCS_STATE_WORD_REVERSE=1（比对被删）⇒ G-P3-a 必红；
+//       =2（枚举放开）⇒ G-P3-b 必红。
+// ============================================================================
+function applyP3Mutation(dir) {
+  if (reverseEnvP3 === '') return
+  const m = STATE_WORD_MUTATIONS[reverseEnvP3]
+  const g1 = join(dir, m.file)
+  const gs = readFileSync(g1, 'utf8')
+  assert.equal(gs.split(m.from).length - 1, 1, 'P3 反向变异锚必须唯一命中（' + m.name + '）')
+  writeFileSync(g1, gs.replace(m.from, () => m.to))
+}
+
+test('G-P3-a 只改 CHANGELOG.md 一侧状态词（en 不跟）⇒ C20 必红', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p3-a-')
+  copyTree(dir)
+  applyP3Mutation(dir)
+  const p = join(dir, 'CHANGELOG.md')
+  const s2 = readFileSync(p, 'utf8')
+  const anchor = '## 0.15.0 (2026-12-01，待发布)'
+  assert.equal(s2.split(anchor).length - 1, 1, '0.15.0 zh 状态行锚必须唯一命中')
+  writeFileSync(p, s2.replace(anchor, () => '## 0.15.0 (2026-12-01，已发布)'))
+  const result = gate(dir)
+  const c20 = (result.payload?.checks ?? []).find(c => c.name.includes('C20'))
+  assert.equal(c20?.pass, false, 'C20 必须红：zh 待发布→已发布、en pending release 没跟；' + JSON.stringify(c20))
+  assert.match(String(c20?.detail ?? ''), /状态不同/, 'C20 必须点名状态不同')
+})
+
+test('G-P3-b 词表外状态词不入合法面（zh 非法词 + en released ⇒ 异态必红）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p3-b-')
+  copyTree(dir)
+  applyP3Mutation(dir)
+  const pz = join(dir, 'CHANGELOG.md'), pe = join(dir, 'CHANGELOG.en.md')
+  const sz = readFileSync(pz, 'utf8'), se = readFileSync(pe, 'utf8')
+  assert.equal(sz.split('## 0.15.0 (2026-12-01，待发布)').length - 1, 1, 'zh 0.15.0 锚唯一')
+  assert.equal(se.split('## 0.15.0 (2026-12-01, pending release)').length - 1, 1, 'en 0.15.0 锚唯一')
+  // zh 词表外词（马上发布）不入合法态 ⇒ unspecified；en 侧改为 released ⇒ 异态必红。
+  // 反向 =2（枚举放开+映射）时 zh 被装成 released、en 也 released ⇒ 同态装绿 ⇒ 本断言必红。
+  writeFileSync(pz, sz.replace('## 0.15.0 (2026-12-01，待发布)', () => '## 0.15.0 (2026-12-01，马上发布)'))
+  writeFileSync(pe, se.replace('## 0.15.0 (2026-12-01, pending release)', () => '## 0.15.0 (2026-12-01, released)'))
+  const result = gate(dir)
+  const c20 = (result.payload?.checks ?? []).find(c => c.name.includes('C20'))
+  assert.equal(c20?.pass, false, 'C20 必须红：zh 词表外词不入合法面（unspecified）、en 已发布 ⇒ 异态；反向 =2 装合法后此断言失守；' + JSON.stringify(c20))
+  assert.match(String(c20?.detail ?? ''), /状态不同/, 'C20 必须点名状态不同')
+})
+
+test('G-P3-c 删 zh 侧状态词声明句 ⇒ C20 必红（互指双向句锚定）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p3-c-')
+  copyTree(dir)
+  applyP3Mutation(dir)
+  const p = join(dir, 'CHANGELOG.md')
+  const s2 = readFileSync(p, 'utf8')
+  const line = s2.split('\n').find(l => l.includes('状态词逐版本一致'))
+  assert.ok(line, 'zh 侧声明句必须存在（前置）')
+  writeFileSync(p, s2.replace(line, () => ''))
+  const result = gate(dir)
+  const c20 = (result.payload?.checks ?? []).find(c => c.name.includes('C20'))
+  assert.equal(c20?.pass, false, 'C20 必须红：互指声明句缺一侧；' + JSON.stringify(c20))
+  assert.match(String(c20?.detail ?? ''), /状态词声明句/, 'C20 必须点名声明句缺失')
 })

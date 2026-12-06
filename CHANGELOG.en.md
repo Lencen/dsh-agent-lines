@@ -2,6 +2,8 @@
 
 English | [中文](CHANGELOG.md)
 
+> Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
+
 ## 0.15.1 (2026-12-02)
 
 > **Scope (user decision, 2026-12-01 21:2x)**: a **feature release** — criteria defect fixes **plus the next planned features**, shipped together.
