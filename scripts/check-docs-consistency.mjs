@@ -9,7 +9,7 @@
  * 接入：package.json 的 npm test 末尾调用本脚本。
  */
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { guardArgs } from './lib/args-guard.mjs'
@@ -19,14 +19,32 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // 参数 fail-closed 守卫必须早于任何读文件/检查（0.14.2 C7.1/C7.2）
 guardArgs({
   script: 'check-docs-consistency.mjs',
-  known: ['--json'],
+  known: ['--json', '--npm-truth <mode>'],
   description: '文档一致性门禁：中英配对、版本序列、错误码表、README/CHANGELOG/站点声明与代码一致（fail-closed）',
-  argHelp: { '--json': '以 JSON 输出全部检查项与失败明细' },
+  argHelp: {
+    '--json': '以 JSON 输出全部检查项与失败明细',
+    '--npm-truth <mode>': 'npm 真值模式：auto（默认，可达则查/不可达则 UNVERIFIED）| on（必查）| off（显式关）',
+  },
   examples: [
     'node scripts/check-docs-consistency.mjs',
     'node scripts/check-docs-consistency.mjs --json',
   ],
 })
+// P2（B1 2026-12-06）：声明与现实对账（npm 真值）——文档敢说「已发布 vX」就去 registry 问一次。
+// --npm-truth=auto|on|off（默认 auto）；on=必查；off=显式关（SKIP-EXPECTED 知情跳过）。
+// 预算 5s 级（spawnSync npm view 8s 上限、判据口径 5s 预算），不可达 ⇒ UNVERIFIED（走 P1 四态，不许 PASS 不许误红）。
+const npmTruthArg = (() => {
+  const hit = process.argv.find((a) => a.startsWith('--npm-truth'))
+  if (!hit) return 'auto'
+  const v = hit.includes('=') ? hit.slice(hit.indexOf('=') + 1) : 'auto'
+  if (!['auto', 'on', 'off'].includes(v)) {
+    console.error('未知参数取值: ' + hit + '（--npm-truth 允许 auto|on|off）')
+    console.error('使用 --help 查看用法')
+    process.exit(3)
+  }
+  return v
+})()
+let npmTruthResult = 'na'
 const failures = []
 const checks = []
 function ok(name, detail = '') { checks.push({ name, pass: true, detail }) }
@@ -357,9 +375,60 @@ const PAIRS = [
   else ok('C14c market-index self-consistent (' + miValues[0] + ' <= package.json ' + pkgVersion + ')')
 }
 
+
 // ③ RED_DOUBLE_VERDICT：SKIP 结论登记表——输出前与 checks 按名对账，同名既 SKIP 又 PASS ⇒ 直接红。
 const skipNames = new Set()
 const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + name + ' (' + detail + ')') }
+// ---------- C14d npm 真值（P2/B1 2026-12-06）：声明已发布 ⇒ registry 问真值，问不到 = 未检不装绿 ----------
+{
+  const c14dName = 'C14d npm truth (registry 对账已发布声明)'
+  const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'
+  const pkgName = JSON.parse(read('package.json')).name
+  const pkgVersion = JSON.parse(read('package.json')).version  // P2：C14d 在 C14 块外，版本自取（块间局部不得跨用）
+  if (npmTruthArg === 'off') {
+    npmTruthResult = 'off'
+    checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (用户显式 --npm-truth=off; 知情跳过真值检查)' })
+    noteSkip(c14dName, '用户显式关闭 npm 真值检查（--npm-truth=off）')
+  } else {
+    // npm view --json --registry <base>：rc=0+JSON ⇒ 可达（ok/mismatch 按声明对账）；E404 ⇒ mismatch；网络/超时 ⇒ na（UNVERIFIED）
+    const r = spawnSync('npm', ['view', pkgName, 'version', 'dist-tags', 'versions', '--json', '--registry', registryBase], { encoding: 'utf8', timeout: 8000, maxBuffer: 8 * 1024 * 1024 })  // P2：字段版（实测 631B；全量 packument 超 1MB 默认 maxBuffer 致截断炸）
+    const err = String(r.stderr || '')
+    if (r.status === 0 && r.stdout && r.stdout.trim().startsWith('{')) {
+      try {
+        const d = JSON.parse(r.stdout)
+        const latest = (d['dist-tags'] && d['dist-tags'].latest) || null
+        // npm --json 的 versions 是字符串数组（实测）；兼容对象形态以防 npm 输出变化
+        const has = !!(d.versions && (Array.isArray(d.versions) ? d.versions.includes(pkgVersion) : !!d.versions[pkgVersion]))
+        if (has) {
+          npmTruthResult = 'ok'
+          ok(c14dName + ' (npm latest=' + latest + '；声明 ' + pkgVersion + ' 在 registry versions——真已发布)')
+        } else {
+          npmTruthResult = 'mismatch'
+          fail(c14dName, '声明已发布 ' + pkgVersion + '，registry versions 无此版本（latest=' + latest + '）——文档敢说已发布，registry 说没有')
+        }
+      } catch {        npmTruthResult = 'na'
+        checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; 输出不可解析——预算 5s 内未取得真值，走 P1 四态)' })
+        noteSkip(c14dName, '缺对象:npm registry 可达性（registry 输出不可解析）')
+      }
+    } else if (err.includes('E404')) {
+      npmTruthResult = 'mismatch'
+      fail(c14dName, 'npm 无此包: ' + pkgName + '（声明已发布与 registry 事实不符）')
+    } else if (r.error && r.error.code === 'ETIMEDOUT') {
+      npmTruthResult = 'na'
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; npm view 超预算——真值未检，走 P1 四态)' })
+      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 超预算）')
+    } else if (err) {
+      npmTruthResult = 'na'
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; ' + err.split('\n')[0].slice(0, 60) + '——真值未检，走 P1 四态)' })
+      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 不可达）')
+    } else {
+      npmTruthResult = 'na'
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; 无结构化输出——真值未检，走 P1 四态)' })
+      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 无结构化输出）')
+    }
+  }
+}
+
 // ---------- C14b 发布声明 == 最高 git tag（防"未发布却说已发布"） ----------
 {
   const released = (read('docs/index.html').match(/最新版本：<b>v(\d+\.\d+\.\d+)<\/b>/) || [])[1] ?? null
@@ -385,6 +454,7 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
     ok('C14b release claims match tag (' + released + ')')
   }
 }
+
 
 // ---------- D1 错误码表覆盖（代码 ↔ 中英表三向一致） ----------
 {
@@ -616,12 +686,12 @@ if (skipsConfigBroken) {
   else console.log(skipsConfigLine)
 }
 if (json) {
-  console.log(JSON.stringify({ ok: failures.length === 0 && unverifiedCount === 0, checks, failures, skips: skippedCount, unverified: unverifiedCount }, null, 1))
+  console.log(JSON.stringify({ ok: failures.length === 0 && unverifiedCount === 0, checks, failures, skips: skippedCount, unverified: unverifiedCount, npmTruth: npmTruthResult }, null, 1))
 } else {
   // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。
   // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。
   for (const c of checks) {
-    if (c.pass && !/^SKIP(?:-EXPECTED)? \(/.test(c.detail || '') && skipNames.has(c.name)) {
+    if (c.pass && !/^(?:SKIP(?:-EXPECTED)?|UNVERIFIED) \(/.test(c.detail || '') && skipNames.has(c.name)) {  // P2：排除集加 UNVERIFIED（P1 四态的 noteSkip 登记项不得误判双结论）
       console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')
       failures.push('DOUBLE_VERDICT ' + c.name)
     }

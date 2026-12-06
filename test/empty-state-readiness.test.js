@@ -188,7 +188,7 @@ const REVERSE_MUTATIONS = {
     name: 'R-③ 双结论对账块被删（SKIP+PASS 同名并存复现）',
     expect: 'F14 的 RED DOUBLE_VERDICT 断言独自红',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (-EXPECTED) (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^SKIP(?:-EXPECTED)? \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
+    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (-EXPECTED)/UNVERIFIED (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^(?:SKIP(?:-EXPECTED)?|UNVERIFIED) \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
     to: "  // （反向 R-③：双结论对账块已删）",
   },
   20: {

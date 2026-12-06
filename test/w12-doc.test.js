@@ -15,6 +15,8 @@ import { spawnSync } from 'node:child_process'
 //   DSH_DOCS_CONSISTENCY_REVERSE=2 node --test test/w12-doc.test.js  # 改 C19 need 表锚点句（last_seen=step 边界）
 //   DSH_UNVERIFIED_REVERSE=1 node --test test/w12-doc.test.js  # P1（B1）：UNVERIFIED 回写装绿 ⇒ G-P1-a 必红
 //   DSH_UNVERIFIED_REVERSE=2 node --test test/w12-doc.test.js  # P1（B1）：exit 改回不看 unverified ⇒ G-P1-a 必红
+//   DSH_NPM_TRUTH_REVERSE=1 node --test test/w12-doc.test.js  # P2（B1）：查不到当已发布 ⇒ G-P2-a 必红
+//   DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js  # P2（B1）：registry URL 退回本地不可达 ⇒ G-P2-a/c 必红
 // 每模式：副本落外置盘 /media/xiaoqi/数据/tmp-work，断言锚点唯一命中=1，打印 [meta] mode=<n> ｜ copy=…；
 // 未知模式直接 assert 失败（fail-closed，不静默跳过）。
 // ============================================================================
@@ -22,11 +24,12 @@ import { spawnSync } from 'node:child_process'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..')
 const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
-// P1（B1）：两族反向开关分流——DSH_DOCS_CONSISTENCY_REVERSE（C19 族 1|2）与 DSH_UNVERIFIED_REVERSE（P1 族 1|2）不得同设。
+// P1/P2（B1）：三族反向开关分流——C19（1|2）/ P1 UNVERIFIED（1|2）/ P2 npm 真值（1|2）不得同设。
 const reverseEnvC19 = process.env.DSH_DOCS_CONSISTENCY_REVERSE || ''
 const reverseEnvP1 = process.env.DSH_UNVERIFIED_REVERSE || ''
-assert.ok(!(reverseEnvC19 !== '' && reverseEnvP1 !== ''), 'DSH_DOCS_CONSISTENCY_REVERSE 与 DSH_UNVERIFIED_REVERSE 不得同时设置（一次只变异一族）')
-const reverseMode = reverseEnvC19 !== '' ? reverseEnvC19 : reverseEnvP1
+const reverseEnvP2 = process.env.DSH_NPM_TRUTH_REVERSE || ''
+assert.ok(!(reverseEnvC19 !== '' && (reverseEnvP1 !== '' || reverseEnvP2 !== '')) && !(reverseEnvP1 !== '' && reverseEnvP2 !== ''), '三族反向开关（DSH_DOCS_CONSISTENCY_REVERSE/DSH_UNVERIFIED_REVERSE/DSH_NPM_TRUTH_REVERSE）不得同时设置（一次只变异一族）')
+const reverseMode = reverseEnvC19 !== '' ? reverseEnvC19 : (reverseEnvP1 !== '' ? reverseEnvP1 : reverseEnvP2)
 const tmpDirs = []
 
 // S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
@@ -86,6 +89,26 @@ const UNVERIFIED_MUTATIONS = {
   },
 }
 
+// P2（B1 2026-12-06）：声明与现实对账——npm 真值族的变异表（DSH_NPM_TRUTH_REVERSE=1|2）。
+const NPM_TRUTH_MUTATIONS = {
+  1: {
+    name: 'R-P2-1 查不到当已发布（mismatch 回写 ok 装绿）',
+    expect: 'G-P2-a 必红（断言 pass=false/npmTruth=mismatch 实际 true/ok）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "        } else {\n          npmTruthResult = 'mismatch'\n          fail(c14dName, '声明已发布 ' + pkgVersion + '，registry versions 无此版本（latest=' + latest + '）——文档敢说已发布，registry 说没有')\n        }",
+    to: "        } else {\n          npmTruthResult = 'ok' // 反向R-P2-1：查不到当已发布（装绿）\n          ok(c14dName + ' (反向装绿: registry versions 无 ' + pkgVersion + ' 也当已发布)')\n        }",
+  },
+  2: {
+    name: 'R-P2-2 registry URL 退回本地不可达（不再问 npm 真值）',
+    expect: 'G-P2-a/c 必红（mismatch/ok 形态被 na 破坏；G-P2-b 夹具同 na 形态不独红）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "  const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'",
+    to: "  const registryBase = 'http://127.0.0.1:9' // 反向R-P2-2：registry URL 退回本地（不可达，不再问 npm 真值）",
+  },
+}
+
 function localTmp(prefix) {
   const base = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
   mkdirSync(base, { recursive: true })
@@ -105,8 +128,8 @@ function copyTree(dir) {
 /** 正向：本树。反向：整树复制到外置盘、打唯一变异、门禁跑副本。 */
 function prepareTree() {
   if (reverseMode === '') return ROOT
-  const mutation = reverseEnvP1 !== '' ? UNVERIFIED_MUTATIONS[reverseEnvP1] : REVERSE_MUTATIONS[reverseMode]
-  assert.ok(mutation, '未知的反向开关值（DSH_DOCS_CONSISTENCY_REVERSE 支持 1|2；DSH_UNVERIFIED_REVERSE 支持 1|2）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1)
+  const mutation = reverseEnvP1 !== '' ? UNVERIFIED_MUTATIONS[reverseEnvP1] : (reverseEnvP2 !== '' ? NPM_TRUTH_MUTATIONS[reverseEnvP2] : REVERSE_MUTATIONS[reverseMode])
+  assert.ok(mutation, '未知的反向开关值（C19 族 1|2；UNVERIFIED 族 1|2；NPM_TRUTH 族 1|2）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1 + ' P2=' + reverseEnvP2)
   assertExternalDiskMounted(EXT_BASE)
   // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
   try {
@@ -144,8 +167,8 @@ test.after(() => {
   for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
 })
 
-function gate(tree) {
-  const run = spawnSync(process.execPath, ['scripts/check-docs-consistency.mjs', '--json'], { cwd: tree, encoding: 'utf8', timeout: 600_000 })
+function gate(tree, extraEnv) {
+  const run = spawnSync(process.execPath, ['scripts/check-docs-consistency.mjs', '--json'], { cwd: tree, encoding: 'utf8', timeout: 600_000, env: extraEnv ? { ...process.env, ...extraEnv } : process.env })
   // S11：被信号杀（run.status === null）不得当成红，也不得当成绿 —— 显式判不可判。
   if (run.status === null) {
     throw new Error('[不可判] 文档门禁子进程被信号 ' + (run.signal || 'null') + ' 终止（timeout=600000ms），本轮结论不可用（不是红也不是绿）')
@@ -260,4 +283,60 @@ test('G-P1-b 白名单登记 ⇒ SKIP-EXPECTED 计 INFO：rc=0 + skips=1 + unver
   assert.equal(result.payload?.skips, 1, '--json skips=1（预期跳过计 INFO 不算红）')
   assert.equal(result.payload?.unverified, 0, '预期跳过不得计入 unverified')
   assert.equal(result.payload?.ok, true, '登记态 ok=true（预期跳过不算失败）')
+})
+
+// ============================================================================
+// P2（B1 2026-12-06）：声明与现实对账（npm 真值）——C14d。
+// 夹具链：a=三处版本改假值 9.9.9（现有 C14/C14c 已知洞全绿）⇒ C14d 必点名 mismatch；
+// b=DSH_NPM_REGISTRY 不可达 ⇒ UNVERIFIED rc=2 + npmTruth=na；c=json npmTruth 键。
+// 反向：DSH_NPM_TRUTH_REVERSE=1（查不到当已发布）⇒ G-P2-a 必红；
+//       =2（registry URL 退回本地不可达）⇒ G-P2-a/c 必红（G-P2-b 同 na 形态不独红）。
+// ============================================================================
+function applyP2Mutation(dir) {
+  if (reverseEnvP2 === '') return
+  const m = NPM_TRUTH_MUTATIONS[reverseEnvP2]
+  const g1 = join(dir, m.file)
+  const gs = readFileSync(g1, 'utf8')
+  assert.equal(gs.split(m.from).length - 1, 1, 'P2 反向变异锚必须唯一命中（' + m.name + '）')
+  writeFileSync(g1, gs.replace(m.from, () => m.to))
+}
+
+test('G-P2-a 版本三处同假值 9.9.9（现有判据已知洞）⇒ C14d 必点名 mismatch（不许静默绿）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p2-a-')
+  copyTree(dir)
+  applyP2Mutation(dir)
+  for (const [f, from, to] of [
+    ['package.json', '"version": "0.15.1"', '"version": "9.9.9"'],
+    ['docs/index.html', '最新版本：<b>v0.15.1</b>', '最新版本：<b>v9.9.9</b>'],
+    ['docs/en/index.html', 'Latest version: <b>v0.15.1</b>', 'Latest version: <b>v9.9.9</b>'],
+  ]) {
+    const p = join(dir, f)
+    const s2 = readFileSync(p, 'utf8')
+    assert.equal(s2.split(from).length - 1, 1, '版本锚必须唯一命中: ' + f)
+    writeFileSync(p, s2.replace(from, () => to))
+  }
+  const result = gate(dir)
+  const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
+  assert.equal(c14d?.pass, false, 'C14d 必须红（mismatch）——文档说 9.9.9 已发布、registry 无此版本；现有判据全绿的已知洞必须被 C14d 点名；' + JSON.stringify(c14d))
+  assert.match(String(c14d?.detail ?? ''), /9\.9\.9/, 'C14d 必须点名假版本号')
+  assert.equal(result.payload?.npmTruth, 'mismatch', 'G-P2-c：json npmTruth=mismatch')
+})
+
+test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmTruth=na（不许 PASS）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p2-b-')
+  copyTree(dir)
+  applyP2Mutation(dir)
+  const result = gate(dir, { DSH_NPM_REGISTRY: 'http://127.0.0.1:9' }) // 不监听端口 = 等价断网
+  assert.equal(result.status, 2, '不可达必须 UNVERIFIED rc=2；实际=' + result.status + '；尾=' + result.raw.slice(-300))
+  const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
+  assert.match(String(c14d?.detail ?? ''), /UNVERIFIED \(缺对象:npm registry 可达性/, '态必须 UNVERIFIED 且写缺哪个对象（P1 四态）')
+  assert.equal(result.payload?.npmTruth, 'na', 'G-P2-c：json npmTruth=na')
+  assert.equal(result.payload?.unverified, 1, 'unverified 计数=1')
+})
+
+test('G-P2-c 主仓正常跑 json npmTruth=ok（registry 可达真值形态）', { timeout: 600_000 }, () => {
+  const result = gate(TREE)
+  assert.equal(result.payload?.npmTruth, 'ok', '可达时 npmTruth=ok；实际=' + JSON.stringify(result.payload?.npmTruth))
+  const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
+  assert.equal(c14d?.pass, true, 'C14d 主仓必须绿（0.15.1 真在 registry）；' + JSON.stringify(c14d))
 })

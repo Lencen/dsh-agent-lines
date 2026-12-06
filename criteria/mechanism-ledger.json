@@ -149,6 +149,22 @@
         {
           "case": "P1 exit 改回不看 unverified -> 实测 G-P1-a 必红（W12 not ok 5，docs 门禁四态面；empty-state exitCode 同族口径）",
           "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P1-UNVERIFIED.md"
+        },
+        {
+          "id": "R-P2-1-npm-truth-mismatch-as-ok",
+          "kind": "mutation",
+          "subject": "C14d npm 真值：registry 无此版本回写 ok（查不到当已发布）",
+          "how": "DSH_NPM_TRUTH_REVERSE=1 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P2-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P2-NPM-TRUTH.md"
+        },
+        {
+          "id": "R-P2-2-npm-truth-registry-local",
+          "kind": "mutation",
+          "subject": "C14d registry URL 退回本地不可达（不再问真值）",
+          "how": "DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P2-a/c 必红（P3-D 次生红如实列；G-P2-b 同 na 形态不独红）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P2-NPM-TRUTH.md"
         }
       ]
     },
