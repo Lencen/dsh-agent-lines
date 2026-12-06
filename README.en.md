@@ -8,13 +8,15 @@ GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
 > Current release: v0.15.1 (2026-12-02; fallback v0.15.0) — 0.15.1 = three visible changes (see a stuck turn / no waiting out a busy peer / no wasted heartbeats) + 13 internal criteria fixes, see CHANGELOG; fallback v0.15.0 (wake/restart/delivery three-state + mechanism ledger shipped with the package + baseline ratchet).
 
+> **Known issue (0.15.1)**: DSH 0.2.2-rc.5 removed the agentTeams `tryMembership` / `listMembers` APIs, so the team board and metrics are unavailable there (`line_team_board` returns `available:false`; the snapshot stops updating). Fixed in 0.15.2 (P0, ledger D992); workaround: rebuild `team-board.json` from `team_task_list` results. Market L5 verification covers up to 0.14.2 (2026-11-25); 0.15.1 is pending re-verification.
+
 > Community plugin for DeepSeek Harness. Not an official DeepSeek product.
 
 > **100% Vibe Coding, maintenance phase.**
 >
 > Scope and stable surface: [usage boundaries](docs/en/USAGE-BOUNDARY.md). It owns long-lived roles/messages/handoffs and a read-only board; it does not own DAGs, cross-machine sync, or multiple teams.
 
-A drop-in super-agent alternative for DSH.
+A session team for DSH Agents: organize multiple sessions into one team, coordinated by a lead session.
 
 Stop reopening sessions and copying context by hand. Give one lead agent a long-lived team: each member has a name and a role, messages survive restarts, and the lead collects and reports the results.
 
@@ -407,6 +409,12 @@ Effect: the same label moves to a clean Session; the old Session is retired but 
 
 ## Install
 
+Marketplace one-line install (same command as the dsh.so page):
+
+    dsh plugin --profile web add dsh-agent-lines@0.15.1
+
+Replace `web` with the profile you actually use; restart DSH Web after install (see below).
+
 One-command install (recommended; no need to find a profile):
 
     curl -fsSL https://raw.githubusercontent.com/Lencen/dsh-agent-lines/main/install.sh -o install.sh
@@ -418,7 +426,7 @@ The script picks the DSH Web profile, installs the plugin, and verifies agent-li
 
 Offline or when npm is unavailable, use the local tarball:
 
-    bash install.sh ./dsh-agent-lines-0.14.1.tgz
+    bash install.sh ./dsh-agent-lines-0.15.1.tgz
 
 After install and restart, it works without a config. When you want a fixed manager/worker setup, paste the "Manager config" block below into the file printed by the installer.
 
