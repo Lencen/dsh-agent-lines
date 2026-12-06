@@ -181,6 +181,14 @@
           "how": "DSH_DOCS_STATE_WORD_REVERSE=2 node --test test/w12-doc.test.js",
           "expect": "rc=1，G-P3-b 精确红（P3-D/C19/G-P2-c 不扰）",
           "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P3-STATE-WORD.md"
+        },
+        {
+          "id": "R-P4-1-lock-stale-branch-deleted",
+          "kind": "mutation",
+          "subject": "锁三支 stale 清理支被删（死 pid/僵尸白等复现）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=21 node --test test/empty-state-readiness.test.js",
+          "expect": "rc=1，F15/F16 白等形态独自红（F16b undecidable 支不受 stale 删影响仍绿）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P4-LOCK-HEALTH.md"
         }
       ]
     },

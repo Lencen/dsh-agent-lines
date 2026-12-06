@@ -14,9 +14,9 @@
  *   node scripts/check-empty-state.mjs . --selftest
  *   node scripts/check-empty-state.mjs . --viewport=390 --touch
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync, readdirSync } from 'node:fs'
 import { tmpdir, loadavg } from 'node:os'
 import { join, resolve, basename } from 'node:path'
 import { LineStore } from '../lib/store.js'
@@ -67,6 +67,13 @@ const repoArg = val('--repo') || ''
 const repo = resolve(repoArg || '.')
 const onlyRaw = val('--only') || ''
 const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
+// P4（B1 2026-12-06）：锁健康三支判定——口径复用 lions/scripts/check-instance-lock.cjs:104-118
+// （TOLERANCE_S=2，单向：procStart > lockMtime + TOLERANCE ⇒ stale；三态 ok/stale/undecidable）。
+// 不跨仓 import：lions 是唯一口径源，此处是带溯源头的最小实现；E5.4 对账漂移（上游变更 ⇒ 红）。
+const LOCK_TOLERANCE_S = 2  // 必须与 lions 上游同值同向（E5.4 漂移校验把守）
+const LIONS_LOCK_UPSTREAM = '/home/xiaoqi/lions/scripts/check-instance-lock.cjs'
+
+const unverifiedSkips = []  // P4 上移顶层：acquireLock（锁三支）在主判函数前运行，函数内声明会 TDZ
 const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
 const viewport = Number(val('--viewport') || 1440)
 const injectArg = String(val('--inject') || '')
@@ -180,7 +187,42 @@ function runSelftest () {
   }
   console.log('E7.4 码点自测: ' + (cpOk ? 'PASS (' + CODEPOINT_CASES.length + ' 例)' : 'FAIL'))
   console.log('E1.2 selftest: ' + (bad ? 'FAIL (' + bad + ')' : 'PASS (' + samples.length + ' 样本)'))
-  return bad === 0 && cpOk
+  // P4（B1 2026-12-06）：锁健康三支自测（E5.3）——死 pid ⇒ stale；pid 不可判内容 ⇒ undecidable（0.15.1 NaN 白等 91s 实测缺陷堵死）；本判据 pid ⇒ ok。
+  let lockOk = true
+  const tmpLock = join(tmpdir(), 'dsh-empty-state-selftest-lock-' + process.pid + '.json')
+  try {
+    writeFileSync(tmpLock, JSON.stringify({ pid: 999999, argv: [] }))
+    const h1 = judgeLockHealth(tmpLock)
+    const p1 = h1.verdict === 'stale'
+    if (!p1) lockOk = false
+    console.log((p1 ? 'PASS ' : 'FAIL ') + 'E5.3 selftest 锁三支 dead-pid=stale（实测 ' + h1.verdict + '）')
+    writeFileSync(tmpLock, 'not-json-and-no-pid')
+    const h2 = judgeLockHealth(tmpLock)
+    const p2 = h2.verdict === 'undecidable'
+    if (!p2) lockOk = false
+    console.log((p2 ? 'PASS ' : 'FAIL ') + 'E5.3 selftest 锁三支 pid不可判=undecidable（实测 ' + h2.verdict + '——NaN 白等 91s 缺陷已堵）')
+    writeFileSync(tmpLock, JSON.stringify({ pid: process.pid, argv: ['check-empty-state'] }))
+    const h3 = judgeLockHealth(tmpLock)
+    const p3 = h3.verdict === 'ok'
+    if (!p3) lockOk = false
+    console.log((p3 ? 'PASS ' : 'FAIL ') + 'E5.3 selftest 锁三支 self=ok（实测 ' + h3.verdict + '）')
+  } finally { try { unlinkSync(tmpLock) } catch {} }
+  console.log('E5.3 锁三支自测: ' + (lockOk ? 'PASS' : 'FAIL'))
+  // P4：E5.4 锁口径漂移校验（挂 selftest 面，不进 judged——criteria/empty-state-blocks.json 是 QA 事实源，本判据不碰）。
+  // TOLERANCE_S 与单向方向必须与 lions 上游一致（上游变更 ⇒ 红）；上游缺失（非源仓环境）⇒ selftest 面诚实红。
+  let e54Ok = true
+  let e54Found = false
+  try {
+    const up = String(readFileSync(LIONS_LOCK_UPSTREAM, 'utf8'))
+    const tolUp = Number((up.match(/TOLERANCE_S\s*=\s*(\d+)/) || [])[1] || NaN)
+    const oneWay = /procStart\s*>\s*(lockMtime|mtime)/.test(up)
+    e54Found = Number.isFinite(tolUp)
+    if (e54Found && tolUp === LOCK_TOLERANCE_S && oneWay) console.log('PASS E5.4 selftest 锁口径漂移 vs lions（tolerance=' + tolUp + 's 单向一致）')
+    else if (e54Found) { e54Ok = false; console.log('FAIL E5.4 selftest 锁口径漂移：上游 TOLERANCE_S=' + tolUp + ' 单向=' + oneWay + ' vs 本地 ' + LOCK_TOLERANCE_S + 's 单向——口径漂移必须同步（lions 是唯一口径源）') }
+  } catch {}
+  if (!e54Found) { e54Ok = false; console.log('FAIL E5.4 selftest 锁口径漂移：缺对象:lions 上游 ' + LIONS_LOCK_UPSTREAM + '（非源仓环境按 P1 四态——selftest 面诚实红，不白名单装绿）') }
+  console.log('E5.4 锁口径漂移自测: ' + (e54Ok ? 'PASS' : 'FAIL'))
+  return bad === 0 && cpOk && lockOk && e54Ok
 }
 
 if (selftestOnly) process.exit(runSelftest() ? 0 : 1)
@@ -237,6 +279,48 @@ const WAIT_TIMEOUT = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || 90000)
 // GATE 协议行：起停各写一行，别人看到 GATE-START 就不抢 chrome（Lead 12:42 定）。
 console.log('GATE-START ' + process.pid + ' ' + process.argv.slice(2).join(' '))
 const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
+let _CLK_TCK_CACHE = null
+function clkTck () {
+  if (_CLK_TCK_CACHE !== null) return _CLK_TCK_CACHE
+  try { _CLK_TCK_CACHE = Number(spawnSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 2000 }).stdout.trim()) || 100 } catch { _CLK_TCK_CACHE = 100 }
+  return _CLK_TCK_CACHE
+}
+function judgeLockHealth (lockPath) {
+  let holder = NaN
+  let holderCmd = ''
+  let lockMtimeMs = NaN
+  try {
+    const raw = String(readFileSync(lockPath, 'utf8')).trim()
+    lockMtimeMs = statSync(lockPath).mtimeMs
+    try {
+      const j = JSON.parse(raw)
+      if (j && typeof j === 'object') {
+        holder = Number(j.pid)
+        holderCmd = Array.isArray(j.argv) ? j.argv.join(' ') : (j.argv ? String(j.argv) : '')
+      } else holder = Number(raw)  // P4 修：裸数字串（JSON.parse('999999') 返回数字而非对象）——原逻辑 j.pid=undefined ⇒ NaN 误判 undecidable，F15/F16 夹具即此形态
+    } catch { holder = Number(raw) }
+  } catch { return { verdict: 'undecidable', holder, holderCmd, why: '锁文件不可读' } }
+  if (!Number.isInteger(holder) || holder <= 0) return { verdict: 'undecidable', holder, holderCmd, why: '锁内容 pid 不可判（NaN/非正整数）——不白等、不误清，按 P1 四态诚实红' }
+  let alive = true
+  try { process.kill(holder, 0) } catch (err) { alive = err.code === 'EPERM' }
+  if (!alive) return { verdict: 'stale', holder, holderCmd, why: 'pid ' + holder + ' 不存在（ESRCH）' }
+  let cmdline = ''
+  try { cmdline = readFileSync('/proc/' + holder + '/cmdline', 'utf8').replace(/\0/g, ' ') } catch {}
+  if (cmdline && !cmdline.includes('check-empty-state')) return { verdict: 'stale', holder, holderCmd: cmdline, why: 'pid ' + holder + ' 存活但 cmdline 非本判据（僵尸/复用）' }
+  if (cmdline && cmdline.includes('check-empty-state')) return { verdict: 'ok', holder, holderCmd: cmdline, why: '本判据进程真占用' }
+  // cmdline 不可读：lions 单向口径兜底——procStart > lockMtime+TOLERANCE ⇒ stale（老锁）；否则保守 ok。
+  try {
+    const stat = String(readFileSync('/proc/' + holder + '/stat', 'utf8'))
+    const after = stat.slice(stat.lastIndexOf(')') + 2)
+    const starttimeTicks = Number(after.split(' ')[19])
+    const btimeSec = Number((String(readFileSync('/proc/stat', 'utf8')).split('\n').find((l) => l.startsWith('btime ')) || 'btime 0').split(/\s+/)[1])
+    const procStartMs = (btimeSec + starttimeTicks / clkTck()) * 1000
+    if (procStartMs > lockMtimeMs + LOCK_TOLERANCE_S * 1000) return { verdict: 'stale', holder, holderCmd, why: 'cmdline 不可读；lions 单向口径 procStart>lockMtime+2s ⇒ 老锁' }
+    return { verdict: 'ok', holder, holderCmd, why: 'cmdline 不可读；lions 口径 procStart<=lockMtime+2s ⇒ 保守按真占用等' }
+  } catch {
+    return { verdict: 'undecidable', holder, holderCmd, why: 'cmdline 与 btime/starttime 均不可读——三源尽失，诚实红不白等' }
+  }
+}
 async function acquireLock (timeoutMs) {
   const started = Date.now()
   for (;;) {
@@ -254,27 +338,28 @@ async function acquireLock (timeoutMs) {
         const raw = String(readFileSync(LOCK_FILE, 'utf8')).trim()
         try { const j = JSON.parse(raw); holder = Number(j.pid); holderCmd = String(j.argv || []).join(' ') } catch { holder = Number(raw) }
       } catch {}
-      if (Number.isInteger(holder) && holder > 0) {
-        let alive = true
-        try { process.kill(holder, 0) } catch (err) { alive = err.code === 'EPERM' }
-        if (alive) {
-          try { holderCmd = readFileSync('/proc/' + holder + '/cmdline', 'utf8').replace(/\0/g, ' ') } catch { /* /proc 读不到按存活处理 */ }
-          if (holderCmd && !holderCmd.includes('check-empty-state')) alive = false
-        }
-        if (!alive) {
-          try {
-            unlinkSync(LOCK_FILE)
-            console.log('INFO 清理僵尸 chrome 锁（持锁 pid=' + holder + ' 已不存在或非本判据进程）：' + LOCK_FILE)
-            continue
-          } catch (err) {
-            // ⑨：删不掉必须显式报（root 属主锁 EPERM/EACCES），不许静默吞掉转 90s 超时。
-            if (err.code === 'EPERM' || err.code === 'EACCES') {
-              console.log('FAIL RED LOCK_STALE_UNREMOVABLE holder=' + holder + '（⑨：僵尸锁删不掉 ' + err.code + '，需 root 清理 ' + LOCK_FILE + '）')
-              process.exit(1)
-            }
-            throw err
+      // P4：三支判定（可判死=清、可判活=等、不可判=诚实红不白等）——0.15.1 的 NaN 形态白等 91s 缺陷实测堵死。
+      const h = judgeLockHealth(LOCK_FILE)
+      if (h.verdict === 'stale') {
+        try {
+          unlinkSync(LOCK_FILE)
+          console.log('INFO 清理僵尸 chrome 锁（三支判定 stale：' + h.why + '）：' + LOCK_FILE)
+          continue
+        } catch (err) {
+          // ⑨：删不掉必须显式报（root 属主锁 EPERM/EACCES），不许静默吞掉转 90s 超时。
+          if (err.code === 'EPERM' || err.code === 'EACCES') {
+            console.log('FAIL RED LOCK_STALE_UNREMOVABLE holder=' + h.holder + '（⑨：僵尸锁删不掉 ' + err.code + '，需 root 清理 ' + LOCK_FILE + '）')
+            process.exit(1)
           }
+          throw err
         }
+      }
+      if (h.verdict === 'undecidable') {
+        // P4：不可判不白等、不误清——按 P1 四态 UNVERIFIED 立即退（GATE-END 协议行成对后 exit 2）。
+        console.log('EMPTY_STATE_LOCK_UNDECIDABLE: ' + h.why + '（缺对象:锁内容可判性）')
+        unverifiedSkips.push('E5.3 锁健康（undecidable：' + h.why + '）')
+        console.log('GATE-END ' + process.pid + ' undecidable-lock')
+        process.exit(2)
       }
       if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
       await new Promise((r) => setTimeout(r, 200))
@@ -303,7 +388,6 @@ const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if
 const skips = []
 // P1（B1 2026-12-06）：预期跳过（白名单登记）计 INFO；未登记 ⇒ unverifiedSkips（UNVERIFIED rc=2）。
 // 白名单与 docs 门禁同源：criteria/expected-skips.json（check 全名或「短名+空格」前缀匹配，防 E5.1 误配 E5.10）。
-const unverifiedSkips = []
 function loadExpectedSkips(root) {
   try { return JSON.parse(readFileSync(join(root, 'criteria/expected-skips.json'), 'utf8')) } catch { return null }
 }
@@ -1001,7 +1085,7 @@ try {
   if (unstableSkipped.length > 0) console.log('EMPTY_STATE_PAGES_SKIPPED: n=' + unstableSkipped.length + stateTag + ' pages=' + unstableSkipped.join(',') + ' 因=unstable（⑩③：跳页独立信号，并入 RED_JUDGED_DROP 观测）')
   // 显式分项：8 条 selftest PASS 与正式判据 PASS 打在同一串、只靠前缀区分 = 隐藏变量；
   // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
-  const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
+  const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length + 4  // P4：E5.3 锁三支 + E5.4 漂移（selftest 面新增 4 行 PASS，F3 防抵消账目同步）
   console.log('EMPTY_STATE_COUNTS: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases)
   // Lead 0.15.1 ②：新增结构化两行——被判页清单 / 时序跳过页清单（EMPTY_STATE_COUNTS 分项保留）
   console.log('EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=' + contentJudgedPages.length + '  ' + (contentJudgedPages.length ? contentJudgedPages.join(' ｜ ') : '（none）'))

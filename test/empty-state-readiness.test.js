@@ -198,6 +198,13 @@ const REVERSE_MUTATIONS = {
     from: "          if (holderCmd && !holderCmd.includes('check-empty-state')) alive = false",
     to: "          // （反向 R-⑨：cmdline liveness 校验已删）",
   },
+  21: {
+    name: 'R-P4-21 锁三支 stale 清理支被删（死 pid/NaN 白等复现）',
+    expect: 'F16 的 stale 快清断言独自红（白等超时形态）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "      if (h.verdict === 'stale') {",
+    to: "      if (false) { // 反向 R-P4-21：stale 清理支已删（死 pid 白等复现）",
+  },
 }
 
 function localTmp(prefix) {
@@ -475,6 +482,25 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   cpSync(srcScript, exported)
   // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
   cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
+  // P3/P4 连锁：导出树 CHANGELOG 双文是 0.15.0 包原配——不能整拷源仓 0.15.1 版（会与 package=0.15.0 在 C5/C6b 错配），
+  // 只做 C20 所需最小 patch：0.11.6 zh 词面（与 en released 对齐）+ 双文头部状态词声明句。
+  for (const [f, decl] of [['CHANGELOG.md', '> 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。'], ['CHANGELOG.en.md', '> Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).']]) {
+    const pe = join(EXPORT_TREE, f)
+    let txt = readFileSync(pe, 'utf8')
+    if (f === 'CHANGELOG.md') {
+      const o = '## 0.11.6 (2026-11-11，未单独发布；内容并入 0.12.0)'
+      const patched = '## 0.11.6 (2026-11-11，已发布；未单独发布；内容并入 0.12.0)'
+      if (!txt.includes(patched)) {
+        assert.equal(txt.split(o).length - 1, 1, '导出树 zh 0.11.6 锚唯一（原态；已 patch 态幂等跳过）')
+        txt = txt.replace(o, () => patched)
+      }
+    }
+    if (!txt.includes('state words') && !txt.includes('状态词逐版本一致')) {
+      const nl = txt.indexOf(String.fromCharCode(10))  // 头部首行后插声明句（indexOf 法，无 split 陷阱）
+      txt = (nl === -1 ? decl : txt.slice(0, nl + 1) + decl + String.fromCharCode(10) + txt.slice(nl + 1))
+    }
+    writeFileSync(pe, txt)
+  }
   const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
   const line = (res.stdout || '').split('\n').find((l) => l.startsWith('DOCS_CONSISTENCY:'))
   assert.ok(line, '必须有 DOCS_CONSISTENCY 总结行\n' + (res.stdout || '').slice(-600))
@@ -541,4 +567,31 @@ test('F15 ⑨ 锁 liveness：holder pid 存活但非本判据进程 -> 必须清
   assert.equal(status, 0, '⑨ pid 存活但 cmdline 非本判据 ⇒ 僵尸清理后正常跑（A 改前实测 CDP_LOCK_TIMEOUT rc=1）\n' + output.slice(-600))
   assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, '⑨ 不得白等超时（反向 mode20 删 cmdline 校验后此断言红）')
   assert.match(output, /INFO 清理僵尸 chrome 锁/, '⑨ 清理必须留痕')
+})
+test('F16 P4 锁三支：死 pid（ESRCH）⇒ 必须快速清理，不得白等超时', { timeout: 240_000 }, () => {
+  // 构造：锁内容=999999（裸 pid 串，无此进程——ESRCH）；夹具自清同 F15（反向 mode21 删 stale 支后变异版会白等 ⇒ finally 必须清
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', '999999', { flag: 'wx' })
+  try {
+    var f16 = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f16
+  assert.equal(status, 0, 'P4 死 pid ⇒ stale 清理后正常跑（0.15.1 对真死 pid 已清；NaN 形态三支后同堵）\n' + output.slice(-400))
+  assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, 'P4 不得白等超时（反向 mode21 删 stale 支后此断言红）')
+  assert.match(output, /INFO 清理僵尸 chrome 锁（三支判定 stale/, 'P4 三支判定 stale 清理必须留痕')
+})
+
+test('F16b P4 锁三支：pid 不可判内容（NaN 形态）⇒ undecidable 诚实红，不白等 91s', { timeout: 60_000 }, () => {
+  // 构造：锁内容=非 JSON 且非纯数字（Number(...) 为 NaN）——0.15.1 实测白等 91s + CDP_LOCK_TIMEOUT 不清锁的缺陷形态
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', 'garbage-not-a-pid', { flag: 'wx' })
+  try {
+    var f16b = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f16b
+  assert.equal(status, 2, 'P4 NaN 形态 ⇒ undecidable ⇒ UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
+  assert.match(output, /EMPTY_STATE_LOCK_UNDECIDABLE: 锁内容 pid 不可判/, 'P4 必须显式点名不可判与缺对象')
+  assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, 'P4 不可判不得白等（0.15.1 缺陷形态）')
 })
