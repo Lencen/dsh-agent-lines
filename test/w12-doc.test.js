@@ -13,6 +13,8 @@ import { spawnSync } from 'node:child_process'
 // 反向开关内置在本文件（lead 12:23 令，照 test/send-delivery.test.js 形态）：
 //   DSH_DOCS_CONSISTENCY_REVERSE=1 node --test test/w12-doc.test.js  # 删 PROTOCOL.md「时间字段口径」整节
 //   DSH_DOCS_CONSISTENCY_REVERSE=2 node --test test/w12-doc.test.js  # 改 C19 need 表锚点句（last_seen=step 边界）
+//   DSH_UNVERIFIED_REVERSE=1 node --test test/w12-doc.test.js  # P1（B1）：UNVERIFIED 回写装绿 ⇒ G-P1-a 必红
+//   DSH_UNVERIFIED_REVERSE=2 node --test test/w12-doc.test.js  # P1（B1）：exit 改回不看 unverified ⇒ G-P1-a 必红
 // 每模式：副本落外置盘 /media/xiaoqi/数据/tmp-work，断言锚点唯一命中=1，打印 [meta] mode=<n> ｜ copy=…；
 // 未知模式直接 assert 失败（fail-closed，不静默跳过）。
 // ============================================================================
@@ -20,7 +22,11 @@ import { spawnSync } from 'node:child_process'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..')
 const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
-const reverseMode = process.env.DSH_DOCS_CONSISTENCY_REVERSE || ''
+// P1（B1）：两族反向开关分流——DSH_DOCS_CONSISTENCY_REVERSE（C19 族 1|2）与 DSH_UNVERIFIED_REVERSE（P1 族 1|2）不得同设。
+const reverseEnvC19 = process.env.DSH_DOCS_CONSISTENCY_REVERSE || ''
+const reverseEnvP1 = process.env.DSH_UNVERIFIED_REVERSE || ''
+assert.ok(!(reverseEnvC19 !== '' && reverseEnvP1 !== ''), 'DSH_DOCS_CONSISTENCY_REVERSE 与 DSH_UNVERIFIED_REVERSE 不得同时设置（一次只变异一族）')
+const reverseMode = reverseEnvC19 !== '' ? reverseEnvC19 : reverseEnvP1
 const tmpDirs = []
 
 // S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
@@ -60,6 +66,26 @@ const REVERSE_MUTATIONS = {
   },
 }
 
+// P1（B1 2026-12-06）：缺数据不许装绿——UNVERIFIED 族的变异表（DSH_UNVERIFIED_REVERSE=1|2，与 C19 族开关分流）。
+const UNVERIFIED_MUTATIONS = {
+  1: {
+    name: 'R-P1-1 UNVERIFIED 回写装绿（缺对象不进计数直接当 PASS）',
+    expect: 'G-P1-a 必红（status/unverified 断言 2/1 实际 0/0）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: ": 'UNVERIFIED (缺对象:' + missingObject + '; 未登记白名单)') })",
+    to: ": 'SKIP (反向R-P1-1：UNVERIFIED 回写装绿)') })",
+  },
+  2: {
+    name: 'R-P1-2 exit 改回不看 unverified（意外跳过当 PASS 放行）',
+    expect: 'G-P1-a 必红（rc 断言 2 实际 0）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: 'process.exit(failures.length > 0 ? 1 : unverifiedCount > 0 ? 2 : 0) // P1（B1）：意外跳过 ⇒ rc=2（UNVERIFIED，不进 PASS 计数）',
+    to: 'process.exit(failures.length === 0 ? 0 : 1) // 反向R-P1-2：改回不看 unverified',
+  },
+}
+
 function localTmp(prefix) {
   const base = process.env.DSH_TEST_TMP_LOCAL || '/home/xiaoqi/.cache/dsh-test-tmp'
   mkdirSync(base, { recursive: true })
@@ -79,8 +105,8 @@ function copyTree(dir) {
 /** 正向：本树。反向：整树复制到外置盘、打唯一变异、门禁跑副本。 */
 function prepareTree() {
   if (reverseMode === '') return ROOT
-  const mutation = REVERSE_MUTATIONS[reverseMode]
-  assert.ok(mutation, '未知的 DSH_DOCS_CONSISTENCY_REVERSE=' + reverseMode + '（支持 1|2）')
+  const mutation = reverseEnvP1 !== '' ? UNVERIFIED_MUTATIONS[reverseEnvP1] : REVERSE_MUTATIONS[reverseMode]
+  assert.ok(mutation, '未知的反向开关值（DSH_DOCS_CONSISTENCY_REVERSE 支持 1|2；DSH_UNVERIFIED_REVERSE 支持 1|2）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1)
   assertExternalDiskMounted(EXT_BASE)
   // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
   try {
@@ -189,4 +215,49 @@ test('P3-D ⑰-D1 反向：DSH_ 前缀 env 不被当错误码索取表行；真�
   const d12 = (r2.payload?.checks ?? []).find(c => String(c.name).includes('D1'))
   assert.equal(d12?.pass, false, '真错误码缺表必须红；' + JSON.stringify(d12))
   assert.match(String(d12?.detail ?? ''), /missing in zh: LINE_LIMIT/, '必须点名 missing in zh: LINE_LIMIT')
+})
+// ============================================================================
+// P1（B1 2026-12-06）：缺数据不许装绿——四态 UNVERIFIED（rc=2，不进 PASS 计数）。
+// 副本 copyTree 排除 .git ⇒ 天然无 git tag ⇒ C14b 走 SKIP 路径，是 P1 四态的现成夹具。
+// 反向：DSH_UNVERIFIED_REVERSE=1（UNVERIFIED 回写装绿）| 2（exit 改回不看 unverified）⇒ G-P1-a 必红。
+// ============================================================================
+test('G-P1-a 未登记缺对象 ⇒ UNVERIFIED 行 + rc=2 + --json unverified=1（不进 PASS 计数）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p1-a-')
+  copyTree(dir)
+  // 反向模式（DSH_UNVERIFIED_REVERSE=1|2）：夹具副本内手工应用对应变异（copyTree 源固定 ROOT，须在此自变异）
+  if (reverseEnvP1 !== '') {
+    const m = UNVERIFIED_MUTATIONS[reverseEnvP1]
+    const g1 = join(dir, m.file)
+    const gs = readFileSync(g1, 'utf8')
+    assert.equal(gs.split(m.from).length - 1, 1, 'P1 反向变异锚必须唯一命中（' + m.name + '）')
+    writeFileSync(g1, gs.replace(m.from, () => m.to))
+  }
+  const wl = join(dir, 'criteria', 'expected-skips.json')
+  const src = readFileSync(wl, 'utf8')
+  const entry = '"check": "C14b release claims match tag"'
+  assert.equal(src.split(entry).length - 1, 1, '白名单条目锚必须唯一命中（副本=' + dir + '）')
+  writeFileSync(wl, src.replace(entry, '"check": "C14b-p1-a-removed"')) // 摘掉登记 ⇒ 意外跳过
+  const result = gate(dir)
+  assert.equal(result.status, 2, '未登记缺对象必须 rc=2；实际=' + result.status + '；输出尾=' + result.raw.slice(-300))
+  const c14b = (result.payload?.checks ?? []).find(c => c.name === 'C14b release claims match tag')
+  assert.match(String(c14b?.detail ?? ''), /UNVERIFIED \(缺对象:git tag/, 'SKIP 行必须写缺哪个对象且态为 UNVERIFIED；实际=' + JSON.stringify(c14b?.detail))
+  assert.equal(result.payload?.unverified, 1, 'G-P1-c：--json 出口 unverified 必须=1；实际=' + JSON.stringify(result.payload?.unverified))
+  assert.equal(result.payload?.ok, false, 'unverified>0 时 ok 必须 false（不进 PASS 计数）')
+})
+
+test('G-P1-b 白名单登记 ⇒ SKIP-EXPECTED 计 INFO：rc=0 + skips=1 + unverified=0（预期跳过不误伤）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p1-b-')
+  copyTree(dir) // 副本白名单保留登记条目（.git 排除 ⇒ C14b 走 SKIP，登记态）
+  if (reverseEnvP1 !== '') {
+    const m = UNVERIFIED_MUTATIONS[reverseEnvP1]
+    const g1 = join(dir, m.file)
+    const gs = readFileSync(g1, 'utf8')
+    assert.equal(gs.split(m.from).length - 1, 1, 'P1 反向变异锚必须唯一命中（' + m.name + '）')
+    writeFileSync(g1, gs.replace(m.from, () => m.to))
+  }
+  const result = gate(dir)
+  assert.equal(result.status, 0, '登记过的预期跳过不得误红（rc=0）；实际=' + result.status + '；输出尾=' + result.raw.slice(-300))
+  assert.equal(result.payload?.skips, 1, '--json skips=1（预期跳过计 INFO 不算红）')
+  assert.equal(result.payload?.unverified, 0, '预期跳过不得计入 unverified')
+  assert.equal(result.payload?.ok, true, '登记态 ok=true（预期跳过不算失败）')
 })

@@ -1,0 +1,29 @@
+{
+  "comment": "P1（B1 2026-12-06）预期跳过白名单与 P1/P6 共用词表。skips：环境依赖类缺对象登记（check+missing 成对，仅环境依赖可登记，结论类缺口不得登记）；words：P1「未检」与 P6「未采集」唯一词源（禁造第二词表）。",
+  "skips": [
+    {
+      "check": "C14b release claims match tag",
+      "missing": "git tag",
+      "reason": "浅克隆/包内运行无 git tag（环境依赖，非结论）"
+    },
+    {
+      "check": "EMPTY_STATE chrome",
+      "missing": "chrome",
+      "reason": "CI 无 Chrome（环境依赖，非结论）"
+    },
+    {
+      "check": "E5.1",
+      "missing": "live503 注入",
+      "reason": "E5.1 仅在 --inject=live503 注入态实跑，正常跑预期跳过（0.15.1 常态 skipped=2~4 之一）"
+    },
+    {
+      "check": "E5.2",
+      "missing": "live503 注入",
+      "reason": "E5.2 同 E5.1（注入态条件判据）"
+    }
+  ],
+  "words": {
+    "unverified": "未检",
+    "emptySet": "未采集"
+  }
+}

@@ -187,8 +187,13 @@ if (selftestOnly) process.exit(runSelftest() ? 0 : 1)
 
 const chrome = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean).find((p) => existsSync(p))
 if (!chrome) {
-  console.log('EMPTY_STATE: SKIP (找不到 Chrome；请设 CHROME_PATH)')
-  process.exit(0)
+  // P1（B1 2026-12-06）：缺数据不许装绿——Chrome 缺位按白名单计预期跳过（INFO rc=0）；
+  // 未登记 ⇒ UNVERIFIED rc=2，不再裸 exit 0 装绿。白名单与 docs 门禁同源（criteria/expected-skips.json）。
+  const expected = isExpectedSkipPair('EMPTY_STATE chrome', 'chrome')  // P1（B1）：函数声明提升，此处可用
+  console.log(expected
+    ? 'EMPTY_STATE: SKIP-EXPECTED (缺对象:chrome; 白名单 criteria/expected-skips.json 登记)'
+    : 'EMPTY_STATE: UNVERIFIED (缺对象:chrome; 未登记白名单)')
+  process.exit(expected ? 0 : 2)
 }
 if (!existsSync(join(repo, 'web/vendor/board2-gap.js'))) {
   console.log('FAIL 找不到 web/vendor/board2-gap.js（请在仓库根运行，或用第一个参数指仓库）')
@@ -296,9 +301,31 @@ const port = await (async () => {
 
 const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});var vis=s.getClientRects().length>0&&getComputedStyle(s).display!=='none'&&getComputedStyle(s).visibility!=='hidden';return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||'',show:s.getAttribute('data-gap-show'),ratio:s.getAttribute('data-gap-ratio'),thr3:s.getAttribute('data-gap-threshold3'),thr50:s.getAttribute('data-gap-threshold50'),hidden:!!s.hidden,visible:!!vis})})()"
 const skips = []
+// P1（B1 2026-12-06）：预期跳过（白名单登记）计 INFO；未登记 ⇒ unverifiedSkips（UNVERIFIED rc=2）。
+// 白名单与 docs 门禁同源：criteria/expected-skips.json（check 全名或「短名+空格」前缀匹配，防 E5.1 误配 E5.10）。
+const unverifiedSkips = []
+function loadExpectedSkips(root) {
+  try { return JSON.parse(readFileSync(join(root, 'criteria/expected-skips.json'), 'utf8')) } catch { return null }
+}
+function isExpectedSkipName(name) {
+  const wl = loadExpectedSkips(repo)
+  if (wl === null || !Array.isArray(wl.skips)) return false
+  return wl.skips.some(s => s && (s.check === name || name.startsWith(String(s.check) + ' ')))
+}
+function isExpectedSkipPair(checkName, missingObject) {
+  const wl = loadExpectedSkips(repo)
+  if (wl === null || !Array.isArray(wl.skips)) return false
+  return wl.skips.some(s => s && s.check === checkName && s.missing === missingObject)
+}
 let checks = 0
 const check = (name, pass, detail) => { checks += 1; if (!pass) contentFailures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
-const skip = (name, why) => { skips.push(name + '（' + why + '）'); console.log('SKIP ' + name + '  ' + why) }
+const skip = (name, why) => {
+  // P1（B1）：分流——登记=SKIP-EXPECTED（进 skips，rc 不受影响）；未登记=SKIP-UNVERIFIED（进 unverifiedSkips ⇒ rc=2）。
+  const registered = isExpectedSkipName(name)
+  if (registered) skips.push(name + '（' + why + '）')
+  else unverifiedSkips.push(name + '（' + why + '）')
+  console.log((registered ? 'SKIP-EXPECTED ' : 'SKIP-UNVERIFIED ') + name + '  ' + why + (registered ? '（白名单 criteria/expected-skips.json 登记）' : '（未登记⇒UNVERIFIED rc=2）'))
+}
 // v1.6 预置项：只记录/打印，不计入 judged（Lead 03:50：不得计入「已判」条文数）
 let preinstallCount = 0
 const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) contentFailures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
@@ -1001,10 +1028,10 @@ try {
   }
   // ⑫ --json 定为标准取证接口：四件明文 checks/failures/skips/readinessTimeout。
   // failures = ⑬ 拆域三数组的合并视图（保留三域字段不删，⑫ 字面口径回归 feb520e:860）。
-  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
+  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, unverified: unverifiedSkips.length, readinessTimeout, contentJudgedPages, timingSkipped })) // P1（B1）：unverified=意外 SKIP 数（⑫ 四件扩展）
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
   // ⑥：超支轮也算红（UNRELIABLE 整轮不得 PASS——含超支后 predicate 才真的场景）。
-  process.exitCode = (contentFailures.length + collectFailures.length + selftestFailures.length > 0 || budgetOverrun.length > 0 || readinessTimeout.length > 0) ? 1 : 0
+  process.exitCode = (contentFailures.length + collectFailures.length + selftestFailures.length > 0 || budgetOverrun.length > 0 || readinessTimeout.length > 0) ? 1 : (unverifiedSkips.length > 0 ? 2 : 0) // P1（B1）：页面级意外 SKIP（未登记白名单）⇒ UNVERIFIED rc=2；登记态 E5.1/E5.2 计 INFO 不红
 } finally {
   console.log('GATE-END ' + process.pid)
   try { if (ws) ws.close() } catch {}

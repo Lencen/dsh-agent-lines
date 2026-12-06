@@ -132,7 +132,7 @@ const REVERSE_MUTATIONS = {
     name: 'R-② docs 总结行退回裸 PASS（SKIP 后静默复现）',
     expect: 'F11 的 PASS_WITH_SKIPS 断言失守',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "  const skippedCount = checks.filter((c) => /^SKIP \\(/.test(c.detail || '')).length\n  const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'\n    : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'\n      : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'\n  console.log(summary)",
+    from: "    const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'\n    : unverifiedCount > 0 ? 'DOCS_CONSISTENCY: UNVERIFIED (' + checks.length + ' checks, ' + unverifiedCount + ' unverified)'\n    : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'\n      : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'\n  console.log(summary)\n  // 反向 R-② 锚（P1 迁移：skippedCount 已前置至 json 段前）",
     to: "  console.log(failures.length === 0 ? 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)' : 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')')",
   },
   11: {
@@ -167,14 +167,14 @@ const REVERSE_MUTATIONS = {
     name: 'R-②b C14b SKIP 场景行被删（场景存在性断言无输入）',
     expect: 'F11 的 SKIP C14b 存在性断言独自红',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })\n    console.log('SKIP C14b release claims match tag (no git tag available)')",
+    from: "    checks.push({ name: c14bName, pass: true, detail: (expectedSkip\n      ? 'SKIP-EXPECTED (缺对象:' + missingObject + '; 白名单 criteria/expected-skips.json 登记)'\n      : 'UNVERIFIED (缺对象:' + missingObject + '; 未登记白名单)') })\n    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))",
     to: "    // （反向 R-②：C14b SKIP 场景已删）",
   },
   16: {
     name: 'R-⑫ --json 的 failures 键被删（取证接口退化复现）',
     expect: 'F12 的 failures 键存在性断言独自红',
     file: 'scripts/check-empty-state.mjs',
-    from: "  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures,",
+    from: "  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, unverified: unverifiedSkips.length, readinessTimeout,",
     to: "  if (jsonOut) console.log(JSON.stringify({ checks, contentFailures,",
   },
   17: {
@@ -188,7 +188,7 @@ const REVERSE_MUTATIONS = {
     name: 'R-③ 双结论对账块被删（SKIP+PASS 同名并存复现）',
     expect: 'F14 的 RED DOUBLE_VERDICT 断言独自红',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^SKIP \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
+    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (-EXPECTED) (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^SKIP(?:-EXPECTED)? \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
     to: "  // （反向 R-③：双结论对账块已删）",
   },
   20: {
@@ -473,6 +473,8 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   //（否则 cpSync 主仓原版会覆盖变异，mode10 反向失效——20:47 首跑教训）
   const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
   cpSync(srcScript, exported)
+  // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
+  cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
   const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
   const line = (res.stdout || '').split('\n').find((l) => l.startsWith('DOCS_CONSISTENCY:'))
   assert.ok(line, '必须有 DOCS_CONSISTENCY 总结行\n' + (res.stdout || '').slice(-600))
@@ -512,7 +514,7 @@ test('F14 ③ 同一 check 名既 SKIP 又 PASS -> RED DOUBLE_VERDICT（Lead 18:
   const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
   const src = readFileSync(srcScript, 'utf8')
   // 构造双结论（Lead 18:48 形态）：C14b 分支 SKIP 后不再互斥，继续 ok —— 同轮两行结论
-  const anchor = "    noteSkip('C14b release claims match tag', 'no git tag available')"
+  const anchor = "    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))"  // P1 迁移锚
   assert.equal(src.split(anchor).length - 1, 1, '③ 构造锚必须唯一命中')
   const broken = src.replace(anchor, anchor + "\n    ok('C14b release claims match tag')")
   writeFileSync(exported, broken)

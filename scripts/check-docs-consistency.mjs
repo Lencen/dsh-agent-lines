@@ -33,6 +33,15 @@ function ok(name, detail = '') { checks.push({ name, pass: true, detail }) }
 function fail(name, detail) { checks.push({ name, pass: false, detail }); failures.push(name + ': ' + detail) }
 function read(p) { return readFileSync(resolve(ROOT, p), 'utf8') }
 
+// P1（B1 2026-12-06）：缺数据不许装绿——SKIP 点必须写「缺哪个对象」；预期跳过（白名单登记）计 INFO（rc 仍 0），
+// 未登记 ⇒ UNVERIFIED（rc=2，不进 PASS 计数）。白名单与 P6 词表同源（words.unverified/emptySet）。
+const expectedSkipsPath = 'criteria/expected-skips.json'
+let expectedSkips = null
+try { expectedSkips = JSON.parse(read(expectedSkipsPath)) } catch { expectedSkips = null }
+const isExpectedSkip = (checkName, missingObject) =>
+  expectedSkips !== null && Array.isArray(expectedSkips.skips)
+  && expectedSkips.skips.some(s => s && s.check === checkName && s.missing === missingObject)
+
 // ---------- 文件清单 ----------
 const PAIRS = [
   ['docs/TEAM-WORKSPACE.md', 'docs/TEAM-WORKSPACE.en.md'],
@@ -360,8 +369,14 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
       .split('\n').map(t => t.trim()).filter(Boolean).map(t => t.replace(/^v/, ''))
   } catch { tags = [] }
   if (tags.length === 0) {
-    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })
-    noteSkip('C14b release claims match tag', 'no git tag available')
+    // P1（B1）：无 git tag 是「缺对象」——SKIP 行写缺谁；登记态=SKIP-EXPECTED（INFO），未登记态=UNVERIFIED（rc=2）。
+    const c14bName = 'C14b release claims match tag'
+    const missingObject = 'git tag'
+    const expectedSkip = isExpectedSkip(c14bName, missingObject)
+    checks.push({ name: c14bName, pass: true, detail: (expectedSkip
+      ? 'SKIP-EXPECTED (缺对象:' + missingObject + '; 白名单 criteria/expected-skips.json 登记)'
+      : 'UNVERIFIED (缺对象:' + missingObject + '; 未登记白名单)') })
+    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))
   } else if (released === null) {
     fail('C14b release claims match tag', 'no released version parsed from docs/index.html')
   } else if (released !== tags[0]) {
@@ -590,13 +605,23 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
 }
 // ---------- 输出 ----------
 const json = process.argv.includes('--json')
+// P1（B1）：SKIP 两态计数前置（json 与人读共用）；UNVERIFIED 不进 PASS 计数。
+const skippedCount = checks.filter((c) => /^SKIP-EXPECTED \(/.test(c.detail || '')).length
+const unverifiedCount = checks.filter((c) => /^UNVERIFIED \(/.test(c.detail || '')).length
+const skipsConfigBroken = expectedSkips === null
+const skipsConfigLine = 'UNVERIFIED_EXPECTED_SKIPS_CONFIG (缺对象:criteria/expected-skips.json——白名单缺失或不可解析，SKIP 全按 UNVERIFIED 计)'
+if (skipsConfigBroken) {
+  // json 模式 stdout 必须纯 JSON（⑫ 口径）：诊断行走 stderr。
+  if (json) console.error(skipsConfigLine)
+  else console.log(skipsConfigLine)
+}
 if (json) {
-  console.log(JSON.stringify({ ok: failures.length === 0, checks, failures }, null, 1))
+  console.log(JSON.stringify({ ok: failures.length === 0 && unverifiedCount === 0, checks, failures, skips: skippedCount, unverified: unverifiedCount }, null, 1))
 } else {
   // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。
   // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。
   for (const c of checks) {
-    if (c.pass && !/^SKIP \(/.test(c.detail || '') && skipNames.has(c.name)) {
+    if (c.pass && !/^SKIP(?:-EXPECTED)? \(/.test(c.detail || '') && skipNames.has(c.name)) {
       console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')
       failures.push('DOUBLE_VERDICT ' + c.name)
     }
@@ -605,10 +630,10 @@ if (json) {
   console.log('')
   // ② RED_SILENT_SKIP：有 SKIP 却仍裸 PASS = 静默跳过（release 实测 C14b 形态）。
   // k>0 时结论必须写成 PASS_WITH_SKIPS，PASS 不得作为唯一结论。
-  const skippedCount = checks.filter((c) => /^SKIP \(/.test(c.detail || '')).length
   const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'
+    : unverifiedCount > 0 ? 'DOCS_CONSISTENCY: UNVERIFIED (' + checks.length + ' checks, ' + unverifiedCount + ' unverified)'
     : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'
       : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'
   console.log(summary)
 }
-process.exit(failures.length === 0 ? 0 : 1)
+process.exit(failures.length > 0 ? 1 : unverifiedCount > 0 ? 2 : 0) // P1（B1）：意外跳过 ⇒ rc=2（UNVERIFIED，不进 PASS 计数）
