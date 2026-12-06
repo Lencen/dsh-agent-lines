@@ -205,6 +205,20 @@ const REVERSE_MUTATIONS = {
     from: "      if (h.verdict === 'stale') {",
     to: "      if (false) { // 反向 R-P4-21：stale 清理支已删（死 pid 白等复现）",
   },
+  22: {
+    name: 'R-P5-22 锁路预算并回总预算（解耦退步）',
+    expect: 'F17-a 时序断言独自红（锁窗膨胀到总预算）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "const releaseLock = await acquireLock(BUDGETS.lockMs)  // P5：锁路预算（F17-a 时序红锚把守）",
+    to: "const releaseLock = await acquireLock(WAIT_TIMEOUT)  // 反向 R-P5-22：两路预算并回一个数",
+  },
+  23: {
+    name: 'R-P5-23 端口路预算并回总预算（解耦退步）',
+    expect: 'F17-b 静态源断言独自红',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  while (Date.now() - started < BUDGETS.portMs) {  // P5：端口路预算（F17-b 静态红锚把守）",
+    to: "  while (Date.now() - started < WAIT_TIMEOUT) {  // 反向 R-P5-23：两路预算并回一个数",
+  },
 }
 
 function localTmp(prefix) {
@@ -594,4 +608,33 @@ test('F16b P4 锁三支：pid 不可判内容（NaN 形态）⇒ undecidable 诚
   assert.equal(status, 2, 'P4 NaN 形态 ⇒ undecidable ⇒ UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
   assert.match(output, /EMPTY_STATE_LOCK_UNDECIDABLE: 锁内容 pid 不可判/, 'P4 必须显式点名不可判与缺对象')
   assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, 'P4 不可判不得白等（0.15.1 缺陷形态）')
+})
+
+test('F17-a P5 预算解耦：不可判锁等待窗走 LOCK_LIVENESS_MS（5s 预算实测快红，不得膨胀到总预算）', { timeout: 240_000 }, () => {
+  // 构造：锁内容=不可判 garbage（NaN 形态）；P5 后 undecidable 在 LOCK_LIVENESS_MS 窗内复判、窗满 exit 2（LOCK_LIVENESS_TIMEOUT）
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', 'garbage-not-a-pid', { flag: 'wx' })
+  try {
+    const t0 = Date.now()
+    var f17a = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_LOCK_LIVENESS_MS: '5000', DSH_EMPTY_STATE_CDP_PORT_MS: '5000' })
+    var dur17a = Date.now() - t0
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f17a
+  assert.equal(status, 2, 'P5 不可判锁 ⇒ 窗满 UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
+  assert.match(output, /EMPTY_STATE_LOCK_LIVENESS_TIMEOUT: 不可判锁等待窗/, 'P5 必须 CAUSE=LOCK_LIVENESS_TIMEOUT（与端口路 CDP_PORT_TIMEOUT 不同名）')
+  assert.ok(dur17a < 8000, 'P5 锁窗 5s 预算必须快红（实测 ' + dur17a + 'ms；反向 22 并回总预算 10s 后此处红——窗口膨胀）')
+})
+
+test('F17-b P5 预算解耦（静态面）：锁路与端口路必须各自引用 BUDGETS，不得回并共用一个数', () => {
+  const src = readFileSync(join(TREE_ROOT, 'scripts', 'check-empty-state.mjs'), 'utf8')  // P5 修：静态断言必须对变异树（TREE）生效——读 ROOT 原仓则反向 22/23 永不红
+  assert.match(src, /acquireLock\(BUDGETS\.lockMs\)/, '锁路必须引用 BUDGETS.lockMs（反向 22 并回 WAIT_TIMEOUT 后此断言红）')
+  assert.match(src, /while \(Date\.now\(\) - started < BUDGETS\.portMs\)/, '端口路必须引用 BUDGETS.portMs（反向 23 并回后此断言红）')
+})
+
+test('F17-c P5 双 CAUSE 分流：锁路 LOCK_LIVENESS_TIMEOUT 与端口路 CDP_PORT_TIMEOUT 必须并存且不同名', () => {
+  const src = readFileSync(join(TREE_ROOT, 'scripts', 'check-empty-state.mjs'), 'utf8')  // P5 修：静态断言必须对变异树（TREE）生效——读 ROOT 原仓则反向 22/23 永不红
+  assert.match(src, /LOCK_LIVENESS_TIMEOUT/, '锁路超时必须具名 LOCK_LIVENESS_TIMEOUT')
+  assert.match(src, /CDP_PORT_TIMEOUT/, '端口路超时必须具名 CDP_PORT_TIMEOUT')
+  assert.notEqual(String(src.match(/LOCK_LIVENESS_TIMEOUT/g)?.length), 0, 'LOCK_LIVENESS_TIMEOUT 至少出现一次')
 })

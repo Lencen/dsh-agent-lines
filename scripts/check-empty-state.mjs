@@ -274,8 +274,23 @@ console.log('INFO fixture team-board.json md5=' + createHash('md5').update(board
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true, injectLive503: injectArg === 'live503' })
 // CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
 // 等待上限 WAIT_TIMEOUT，超时直接失败而不是随机端口硬撞
-// Lead 12:42 锁协议：同一时刻只能有一个 chrome 门禁；等待上限可配（默认 90s，避免 node --test 并行自撞）。
-const WAIT_TIMEOUT = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || 90000)
+// P5（B1 2026-12-06）：活性检查与计时解耦——锁等待与端口轮询两条路各自预算（PLAN-0.15.2 §2 P5）。
+// DSH_EMPTY_STATE_CDP_LOCK_MS 保留为兼容别名（按 2/3 拆锁路、1/3 拆端口路，总不变；打 DEPRECATED 警告一个版本）。
+function resolveBudgets () {
+  const lockEnv = process.env.DSH_EMPTY_STATE_LOCK_LIVENESS_MS
+  const portEnv = process.env.DSH_EMPTY_STATE_CDP_PORT_MS
+  let lockMs = Number(lockEnv || 60000)
+  let portMs = Number(portEnv || 30000)
+  const legacy = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || NaN)
+  // P5 修：显式新 env 优先——legacy 只在两个新 env 都未设时按 2/3+1/3 兼容拆分（否则测试基座注入的 CDP_LOCK_MS=180000 会压掉夹具显式预算，F17-a 实测 120s 膨胀即此）
+  if (Number.isFinite(legacy) && lockEnv === undefined && portEnv === undefined) {
+    lockMs = Math.round(legacy * 2 / 3); portMs = legacy - lockMs  // 兼容：总预算不变，行为等价
+    console.log('WARN DEPRECATED DSH_EMPTY_STATE_CDP_LOCK_MS=' + legacy + '（P5 已拆 DSH_EMPTY_STATE_LOCK_LIVENESS_MS + DSH_EMPTY_STATE_CDP_PORT_MS；本别名按 2/3+1/3 拆分，警告一个版本）')
+  }
+  return { lockMs, portMs }
+}
+const BUDGETS = resolveBudgets()
+const WAIT_TIMEOUT = BUDGETS.lockMs + BUDGETS.portMs  // 兼容别名（F17 静态断言把守：锁路/端口路不得回并共用一个数）
 // GATE 协议行：起停各写一行，别人看到 GATE-START 就不抢 chrome（Lead 12:42 定）。
 console.log('GATE-START ' + process.pid + ' ' + process.argv.slice(2).join(' '))
 const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
@@ -355,18 +370,25 @@ async function acquireLock (timeoutMs) {
         }
       }
       if (h.verdict === 'undecidable') {
-        // P4：不可判不白等、不误清——按 P1 四态 UNVERIFIED 立即退（GATE-END 协议行成对后 exit 2）。
-        console.log('EMPTY_STATE_LOCK_UNDECIDABLE: ' + h.why + '（缺对象:锁内容可判性）')
-        unverifiedSkips.push('E5.3 锁健康（undecidable：' + h.why + '）')
-        console.log('GATE-END ' + process.pid + ' undecidable-lock')
-        process.exit(2)
+        // P4+P5：不可判不误清——在 LOCK_LIVENESS_MS 锁龄窗内每 200ms 复判（PLAN-0.15.2 §2 P4 的 LOCK_UNVERIFIABLE 出口具名化），
+        // 窗满才按 P1 四态 UNVERIFIED 退（CAUSE=LOCK_LIVENESS_TIMEOUT，与端口路 CDP_PORT_TIMEOUT 不同名——G-P5-c）。
+        if (Date.now() - started > timeoutMs) {
+          console.log('EMPTY_STATE_LOCK_UNDECIDABLE: ' + h.why + '（缺对象:锁内容可判性）')
+          console.log('EMPTY_STATE_LOCK_LIVENESS_TIMEOUT: 不可判锁等待窗（' + timeoutMs + 'ms）满——诚实红不白等、不误清')
+          unverifiedSkips.push('E5.3 锁健康（undecidable：' + h.why + '）')
+          console.log('GATE-END ' + process.pid + ' undecidable-lock')
+          process.exit(2)
+        }
+        await new Promise((r) => setTimeout(r, 200))
+        continue
       }
-      if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
+      // P5：锁路超时 CAUSE=LOCK_LIVENESS_TIMEOUT（与端口路 CDP_PORT_TIMEOUT 不同名——G-P5-c 双 CAUSE 分流）。
+      if (Date.now() - started > timeoutMs) throw new Error('LOCK_LIVENESS_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
       await new Promise((r) => setTimeout(r, 200))
     }
   }
 }
-const releaseLock = await acquireLock(WAIT_TIMEOUT)
+const releaseLock = await acquireLock(BUDGETS.lockMs)  // P5：锁路预算（F17-a 时序红锚把守）
 // CDP 端口独占（Lead 2026-11-25T03:21）：用 --remote-debugging-port=0 让 Chrome 自选空闲端口，
 // 再从 <user-data-dir>/DevToolsActivePort 第一行读实际端口；避免 9400+random 撞号与崩溃残留占用
 const chromeProfile = join(dir, 'chrome-profile')
@@ -374,7 +396,7 @@ const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-g
 const port = await (async () => {
   const active = join(chromeProfile, 'DevToolsActivePort')
   const started = Date.now()
-  while (Date.now() - started < WAIT_TIMEOUT) {
+  while (Date.now() - started < BUDGETS.portMs) {  // P5：端口路预算（F17-b 静态红锚把守）
     try {
       const line = readFileSync(active, 'utf8').split('\n')[0].trim()
       if (/^\d+$/.test(line)) return Number(line)

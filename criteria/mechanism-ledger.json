@@ -189,6 +189,22 @@
           "how": "DSH_EMPTY_STATE_READINESS_REVERSE=21 node --test test/empty-state-readiness.test.js",
           "expect": "rc=1，F15/F16 白等形态独自红（F16b undecidable 支不受 stale 删影响仍绿）",
           "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P4-LOCK-HEALTH.md"
+        },
+        {
+          "id": "R-P5-1-lock-budget-merged",
+          "subject": "锁路预算并回总预算（解耦退步）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=22 node --test --test-name-pattern=F17",
+          "expect": "rc=1，F17-a 时序红（窗膨胀）+F17-b 静态红",
+          "kind": "mutation",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P5-BUDGET-SPLIT.md"
+        },
+        {
+          "id": "R-P5-2-port-budget-merged",
+          "subject": "端口路预算并回总预算（解耦退步）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=23 node --test --test-name-pattern=F17",
+          "expect": "rc=1，F17-b 精确红锚",
+          "kind": "mutation",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P5-BUDGET-SPLIT.md"
         }
       ]
     },
