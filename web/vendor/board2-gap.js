@@ -195,11 +195,12 @@
     // 阈值决策（SPEC :130，Lead 03:42）：M>=3 或 M/N>=50% 才显示；M=0 或 N=0 一律不显示（N=0 由判据记黄）
     var N = list.length
     var M = un.length
-    var ratio = N > 0 ? M / N : 0
+    // P6（B1 2026-12-06）：分母为 0 的比率不存在（null），渲染面出「未采集」（P1 words.emptySet 同源），不许 0.00 装数。
+    var ratio = N > 0 ? M / N : null
     var thr3 = M >= 3
-    var thr50 = N > 0 && ratio >= 0.5
+    var thr50 = N > 0 && ratio !== null && ratio >= 0.5
     var show = thr3 || thr50
-    slot.setAttribute('data-gap-ratio', ratio.toFixed(2))
+    slot.setAttribute('data-gap-ratio', ratio === null ? '未采集' : ratio.toFixed(2))  // P6：空表比率未采集，同 P1 词表
     // 属性名与 QA 取证器对齐（hit3/hit50），threshold3/50 保留为别名，避免两方各读一套
     slot.setAttribute('data-gap-threshold3', String(thr3))
     slot.setAttribute('data-gap-threshold50', String(thr50))

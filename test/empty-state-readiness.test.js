@@ -219,6 +219,13 @@ const REVERSE_MUTATIONS = {
     from: "  while (Date.now() - started < BUDGETS.portMs) {  // P5：端口路预算（F17-b 静态红锚把守）",
     to: "  while (Date.now() - started < WAIT_TIMEOUT) {  // 反向 R-P5-23：两路预算并回一个数",
   },
+  24: {
+    name: 'R-P6-24 空表比率兜回 0（0.00 装数复现）',
+    expect: 'F18 的未采集断言独自红',
+    file: 'web/vendor/board2-gap.js',
+    from: "    var ratio = N > 0 ? M / N : null",
+    to: "    var ratio = N > 0 ? M / N : 0  // 反向 R-P6-24：空表比率兜回 0 装数",
+  },
 }
 
 function localTmp(prefix) {
@@ -379,7 +386,7 @@ test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据�
   const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红（非空即返回 = 假绿）\n' + output.slice(-2000))
   // ① RED_JUDGED_DROP 三断言（修法 2：置于内容断言之前——少判无信号比一切内容断言优先）
-  assert.match(output, /judged=\d+\/114/, '① 汇总行 judged 必须带基线对照标注（92/114 形态；反向 mode9 不删此行）')
+  assert.match(output, /judged=\d+\/119/, '① 汇总行 judged 必须带基线对照标注（92/114 形态；反向 mode9 不删此行）')
   const cj = /EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=(\d+)/.exec(output)
   assert.ok(cj && Number(cj[1]) < 5, '① 页数比对：unstable 轮被判页必 <5（期望页数 5）')
   assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=\d+/, '① 跳页必打独立信号（修法 4；反向 mode9 删行后此断言红）')
@@ -473,7 +480,7 @@ test('F9 ⑩ unstable 重试 + PAGES_SKIPPED + ⑬ 分域汇总（四条独立�
   const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红')
   // ①：judged 基线标注 + 跳页信号（与 F4 同域正向面；置内容断言前）
-  assert.match(output, /judged=\d+\/114/, '① 汇总行 judged 必须带基线对照标注')
+  assert.match(output, /judged=\d+\/119/, '① 汇总行 judged 必须带基线对照标注')
   assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=5 polls=\d+ maxWaitMs=\d+ pages=/, '①/⑩③ 跳页必打独立信号（带 polls/maxWaitMs；反向 mode9 删行后此断言红）')
   // ④：CAUSE=skipped（整页未稳定优先归因；反向 mode11 后此断言红）
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=skipped/, '④ CAUSE 必须优先归因 skipped')
@@ -637,4 +644,17 @@ test('F17-c P5 双 CAUSE 分流：锁路 LOCK_LIVENESS_TIMEOUT 与端口路 CDP_
   assert.match(src, /LOCK_LIVENESS_TIMEOUT/, '锁路超时必须具名 LOCK_LIVENESS_TIMEOUT')
   assert.match(src, /CDP_PORT_TIMEOUT/, '端口路超时必须具名 CDP_PORT_TIMEOUT')
   assert.notEqual(String(src.match(/LOCK_LIVENESS_TIMEOUT/g)?.length), 0, 'LOCK_LIVENESS_TIMEOUT 至少出现一次')
+})
+
+
+test('F18 P6 空表不算全绿：比率 null 面（源码静态）+ E3.5 五页运行时全绿；0.00 装数必红', { timeout: 300_000 }, () => {
+  // 运行时空表面（total=0）在真实夹具无稳定造法：drop-blocks 大范围会伤结构判据（F6 实测），live503 触发 E5 白名单路径；
+  // 故 P6 红锚以静态源断言把守（=24 兜回 0 时必红），运行时空表面留待 QA 板块数据夹具（如实登记，不装绿）。
+  const src = readFileSync(join(TREE_ROOT, 'web', 'vendor', 'board2-gap.js'), 'utf8')
+  assert.match(src, /\? M \/ N : null/, 'P6 分母 0 ⇒ ratio=null（反向 24 兜回 0 后此断言红）')
+  assert.match(src, /ratio === null \? '未采集'/, 'P6 null 渲染必须是「未采集」（P1 words.emptySet 同源）')
+  const { status, output } = runCheck([])
+  assert.equal(status, 0, '正常树 E 系全绿；实际=' + status + '；尾=' + output.slice(-300))
+  const e35 = output.split(String.fromCharCode(10)).filter((l) => /^PASS E3\.5 /.test(l))
+  assert.ok(e35.length >= 5, 'E3.5 五页全过（实测 ' + e35.length + ' 条）')
 })

@@ -64,8 +64,9 @@
     if (synthetic) stages = DEFAULT_WF.map(function (n, i) { return { name: n, owner: null, output: null, status: 'todo', no: i + 1 } })
     var cur = g.currentStage || (stages.filter(function (s) { return s.status === 'doing' })[0] || {}).name || null
     var doneCount = stages.filter(function (s) { return s.status === 'done' }).length
-    var pct = stages.length ? Math.round(doneCount / stages.length * 100) : 0
-    var head = '<div class="bd-wf-head"><span class="bd-wf-progress-text">阶段 ' + doneCount + '/' + stages.length + '</span>' +
+    // P6：DEFAULT_WF 合成路径的比率不参与计数——synthetic 时 pct=null，进度文本出「未采集（示例）」，示例数字不得冒充真实百分比。
+    var pct = synthetic ? null : (stages.length ? Math.round(doneCount / stages.length * 100) : 0)
+    var head = '<div class="bd-wf-head">' + (synthetic ? '<span class="bd-wf-progress-text">阶段 示例（不计进度）</span>' : '<span class="bd-wf-progress-text">阶段 ' + doneCount + '/' + stages.length + '</span>') +
       '<span class="bd-wf-cur">当前：' + esc(cur || window.BD2Gap.reason('D8')) + '</span>' +
       (synthetic ? '<span class="bd-badge bd-badge-warn">示例 · 待 TEAM.md 工作流</span>' : '') +
       '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" value="' + pct + '" max="100" aria-label="工作流进度 ' + pct + '%"></progress><b class="num">' + pct + '%</b></span>' +

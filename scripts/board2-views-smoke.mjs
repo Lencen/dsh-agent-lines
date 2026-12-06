@@ -88,5 +88,23 @@ check('V40 三页含 viewport meta 且无固定宽内联样式', [board, workite
 const failures = checks.filter((c) => !c.pass)
 for (const c of checks) console.log((c.pass ? 'PASS ' : 'FAIL ') + c.name + (c.detail ? '  ' + c.detail : ''))
 console.log('')
+// P6（B1 2026-12-06）：空表不算全绿——V30/V31/V32 三条（ratio/pct 不许 0 装数；示例合成不计数；全仓 0 兜底命中必须逐条登记）
+const gapSrc = read('web/vendor/board2-gap.js')
+check('P6a board2-gap 空表比率 null+未采集（分母 0 不许 0.00）', /\? M \/ N : null/.test(gapSrc) && /ratio === null \? '未采集'/.test(gapSrc), 'gap.js:198 形态')
+check('P6b board2-core 合成路径比率不计数（synthetic ⇒ pct=null 文本未采集）', /pct = synthetic \? null/.test(core) && /阶段 示例（不计进度）/.test(core), 'core.js:67 形态')
+const RATIO_ZERO_WHITELIST = [
+  'web/board-legacy.html:474 旧壳 demo 进度条（legacy 冻结页，sha 锁死不改，豁免登记）',
+]
+const ratioZeroHits = []
+for (const [rp, txt] of Object.entries({ 'web/vendor/board2-gap.js': gapSrc, 'web/vendor/board2-core.js': core, 'web/board-legacy.html': read('web/board-legacy.html') })) {
+  const lines = txt.split('\n')
+  lines.forEach(function (ln, i) {
+    if (/\? [^:?]*\(?[^:?]*\/[^:?]*\)?[^:?]*: 0(?![0-9])/.test(ln) && /\//.test(ln)) {
+      ratioZeroHits.push(rp + ':' + (i + 1) + ' ' + ln.trim().slice(0, 80))
+    }
+  })
+}
+const unregistered = ratioZeroHits.filter(function (h) { return !RATIO_ZERO_WHITELIST.some(function (w) { return h.startsWith(w.split(' ')[0]) }) })
+check('P6c 全仓比率 0 兜底命中必须逐条登记（未登记即红）', unregistered.length === 0, unregistered.length === 0 ? '命中 ' + ratioZeroHits.length + ' 条（全部登记）' : '未登记：' + unregistered.join(' | '))
 console.log(failures.length === 0 ? 'BOARD2_VIEWS_SMOKE: PASS (' + checks.length + ' checks)' : 'BOARD2_VIEWS_SMOKE: FAIL (' + failures.length + '/' + checks.length + ')')
 process.exit(failures.length === 0 ? 0 : 1)

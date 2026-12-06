@@ -205,6 +205,14 @@
           "expect": "rc=1，F17-b 精确红锚",
           "kind": "mutation",
           "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P5-BUDGET-SPLIT.md"
+        },
+        {
+          "id": "R-P6-24-empty-ratio-zero-fallback",
+          "kind": "mutation",
+          "subject": "空表比率兜回 0（0.00 装数复现）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=24 node --test --test-name-pattern=F18",
+          "expect": "rc=1，F18 静态红锚独自红（E3.5 空表分支同口径把守）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P6-EMPTY-SET-RATIO.md"
         }
       ]
     },

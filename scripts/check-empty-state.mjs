@@ -442,7 +442,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // 预算可被判据侧覆盖（C2-b 用 DSH_EMPTY_STATE_READY_BUDGET_MS=1200 造「超预算」）；产品默认仍是 15s。
 const READY_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_READY_BUDGET_MS || 15_000)
 // ① RED_JUDGED_DROP：基线 judged（判据全量 114 条，qa 基线件）；0 = 关闭比对（子集跑逃生阀）
-const BASELINE_JUDGED = Number(process.env.DSH_EMPTY_STATE_BASELINE_JUDGED || 114)
+const BASELINE_JUDGED = Number(process.env.DSH_EMPTY_STATE_BASELINE_JUDGED || 119)  // P6：E3.5 空表比率面每页一条（114+5=119）
 const READY_POLL_MS = 500
 const readinessTimeout = []
 // 因「时序未就绪」而整页跳过内容判据的页面（fail-closed 留痕，便于断言「红在时序不红在内容」）
@@ -920,12 +920,14 @@ try {
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
       const M = Number(b.count); const N2 = Number(b.total)
-      const ratio = N2 > 0 ? M / N2 : 0
-      const thr3 = M >= 3; const thr50 = N2 > 0 && ratio >= 0.5
+      const ratio = N2 > 0 ? M / N2 : null  // P6：分母 0 ⇒ 比率不存在（与 board2-gap.js 同口径）
+      const thr3 = M >= 3; const thr50 = N2 > 0 && ratio !== null && ratio >= 0.5
       const wantShow = thr3 || thr50
-      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + ratio.toFixed(2) + ' hit3=' + thr3 + ' hit50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
+      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + (ratio === null ? '未采集' : ratio.toFixed(2)) + ' hit3=' + thr3 + ' hit50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46) + ' ' + thrDetail)
       check('E3.4 ' + p.page + ' 阈值决策与可见性一致（M>=3 或 >=50% 才显示）', String(b.show) === String(wantShow) && (b.hidden === !wantShow) && (b.visible === wantShow), thrDetail)
+      // P6：空表比率面——total=0 时 data-gap-ratio 必须是「未采集」（P1 words.emptySet 同源），0.00 装数必红。
+      check('E3.5 ' + p.page + ' 空表比率必须未采集（分母 0 不许 0.00 装数）', Number(b.total) === 0 ? String(b.ratio) === '未采集' : /\d/.test(String(b.ratio)), 'ratio=' + String(b.ratio) + ' total=' + String(b.total))
       // E3.2 亦承担载体断言（与 QA 取证器同字段名）：banner 必须同时带 .bd-info-banner 与 data-gap-banner，
       // 且每页恰 1 个这样的元素；.bd-demo-note 必须存在于页面（旧 demo/L1.5 提示不得占用 .bd-info-banner）
       const carrierExpr = "(function(){var s=document.querySelectorAll('[data-gap-banner]');var ok=s.length===1&&s[0].classList.contains('bd-info-banner')&&s[0].classList.contains('bd-gap-banner');return JSON.stringify({n:s.length,cls:s.length?s[0].className:'',demo:document.querySelectorAll('.bd-demo-note').length,ok:!!ok})})()"
