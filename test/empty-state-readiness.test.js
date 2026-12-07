@@ -501,6 +501,9 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   //（否则 cpSync 主仓原版会覆盖变异，mode10 反向失效——20:47 首跑教训）
   const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
   cpSync(srcScript, exported)
+  // B2（2026-12-07）：门禁新增依赖 scripts/lib/npm-truth.mjs（判定纯函数）——镜像必须同拷，否则 import 失败、没有总结行（F11 红根因）
+  mkdirSync(join(EXPORT_TREE, 'scripts', 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'scripts', 'lib', 'npm-truth.mjs'), join(EXPORT_TREE, 'scripts', 'lib', 'npm-truth.mjs'))
   // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
   cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
   // P3/P4 连锁：导出树 CHANGELOG 双文是 0.15.0 包原配——不能整拷源仓 0.15.1 版（会与 package=0.15.0 在 C5/C6b 错配），
@@ -514,6 +517,15 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
       // 四修 a 连锁：目标态=源仓原史（映射已吸收复合注）；旧 patched 态还原。
       if (txt.includes(patched)) txt = txt.replace(patched, () => o)
       assert.equal(txt.split(o).length - 1, 1, '导出树 zh 0.11.6 锚唯一（原史态）')
+      // B2（2026-12-07）：0.15.0 包镜像的 CHANGELOG 头仍写「待发布」，而 README 已声明「当前发布 0.15.0」——
+      // 新 C15 口径会把这个自相矛盾判红。镜像代表**已发布的 0.15.0 包**，故把头部状态词规整为「已发布」
+      //（与 README 一致）；这是修夹具陈旧态，不是放宽判据。
+      assert.equal(txt.split('## 0.15.0 (2026-12-01，待发布)').length - 1, 1, '导出树 zh 0.15.0 头锚唯一（待发布态）')
+      txt = txt.replace('## 0.15.0 (2026-12-01，待发布)', '## 0.15.0 (2026-12-01，已发布)')
+    }
+    if (f === 'CHANGELOG.en.md') {
+      assert.equal(txt.split('## 0.15.0 (2026-12-01, pending release)').length - 1, 1, '导出树 en 0.15.0 头锚唯一（pending 态）')
+      txt = txt.replace('## 0.15.0 (2026-12-01, pending release)', '## 0.15.0 (2026-12-01, released)')
     }
     if (!txt.includes('state words') && !txt.includes('状态词逐版本一致')) {
       const nl = txt.indexOf(String.fromCharCode(10))  // 头部首行后插声明句（indexOf 法，无 split 陷阱）
@@ -563,6 +575,9 @@ test('F14 ③ 同一 check 名既 SKIP 又 PASS -> RED DOUBLE_VERDICT（Lead 18:
   const anchor = "    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))"  // P1 迁移锚
   assert.equal(src.split(anchor).length - 1, 1, '③ 构造锚必须唯一命中')
   const broken = src.replace(anchor, anchor + "\n    ok('C14b release claims match tag')")
+  // B2（2026-12-07）：同 F11——门禁依赖 npm-truth.mjs，镜像缺它会 import 失败（F14 红根因）
+  mkdirSync(join(EXPORT_TREE, 'scripts', 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'scripts', 'lib', 'npm-truth.mjs'), join(EXPORT_TREE, 'scripts', 'lib', 'npm-truth.mjs'))
   writeFileSync(exported, broken)
   try {
     const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
