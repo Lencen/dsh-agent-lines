@@ -65,11 +65,18 @@
     var cur = g.currentStage || (stages.filter(function (s) { return s.status === 'doing' })[0] || {}).name || null
     var doneCount = stages.filter(function (s) { return s.status === 'done' }).length
     // P6：DEFAULT_WF 合成路径的比率不参与计数——synthetic 时 pct=null，进度文本出「未采集（示例）」，示例数字不得冒充真实百分比。
-    var pct = synthetic ? null : (stages.length ? Math.round(doneCount / stages.length * 100) : 0)
+    // P6 追加（B2 2026-12-07）：去掉不可达的「: 0」兜底——!synthetic ⇒ stages.length>0 恒真（synthetic 的唯一条件就是 stages.length===0），
+    // 留兜底等于给 P6c「比率 0 兜底必须登记」制造假命中；直接除，分母恒非 0。
+    var pct = synthetic ? null : Math.round(doneCount / stages.length * 100)
+    // P6 追加（B2 2026-12-07）：示例态绝不渲染百分比——synthetic 分支不输出 pct（progress 无 value 即不定态，文本显式「未采集」），
+    // 修前本行无条件拼 value="null" 与「null%」，与 P6「示例数字不得冒充真实百分比」冲突。
+    var progressHtml = synthetic
+      ? '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" max="100" aria-label="工作流进度 未采集"></progress><b class="num">未采集</b></span>'  // SYNTHETIC_NO_PCT
+      : '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" value="' + pct + '" max="100" aria-label="工作流进度 ' + pct + '%"></progress><b class="num">' + pct + '%</b></span>'
     var head = '<div class="bd-wf-head">' + (synthetic ? '<span class="bd-wf-progress-text">阶段 示例（不计进度）</span>' : '<span class="bd-wf-progress-text">阶段 ' + doneCount + '/' + stages.length + '</span>') +
       '<span class="bd-wf-cur">当前：' + esc(cur || window.BD2Gap.reason('D8')) + '</span>' +
       (synthetic ? '<span class="bd-badge bd-badge-warn">示例 · 待 TEAM.md 工作流</span>' : '') +
-      '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" value="' + pct + '" max="100" aria-label="工作流进度 ' + pct + '%"></progress><b class="num">' + pct + '%</b></span>' +
+      progressHtml +
       '<span class="bd-wf-scrollhint">横滑查看 ' + stages.length + ' 阶段 →</span></div>'
     var strip = stages.map(function (s, i) {
       var isCur = cur && s.name === cur

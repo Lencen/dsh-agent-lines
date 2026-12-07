@@ -85,9 +85,22 @@ const plugCss = read('web/vendor/board2-plugin.css')
 check('V38 图表/甘特/表格容器自身横滚', ['\.bd-chart', '\.bd-wi-page-gantt-wrap', '\.bd-wi-tablewrap'].every((sel) => new RegExp(sel + '[^{]*\{[^}]*overflow-x: auto').test(plugCss)))
 check('V39 ≤480 各视图单列/KPI 规则齐备', ['#bd-ov-kpi.bd-kpi-grid', 'bd-data-kpi', 'bd-cost-kpis', 'bd-ov-line-grid', 'bd-wi-metrics, .bd-wi-fields', 'bd-tasks-kpi', 'bd-org-kpi-bar'].every((k) => plugCss.includes(k)))
 check('V40 三页含 viewport meta 且无固定宽内联样式', [board, workitem, member].every((h) => /name="viewport"/.test(h)) && ![board, workitem, member].some((h) => /style="[^"]*width:\s*\d{3,}px/.test(h)))
-const failures = checks.filter((c) => !c.pass)
-for (const c of checks) console.log((c.pass ? 'PASS ' : 'FAIL ') + c.name + (c.detail ? '  ' + c.detail : ''))
-console.log('')
+// P6 追加（B2 2026-12-07）：示例态不得渲染伪造百分比——V41 是 P6「示例数字不得冒充真实百分比」的代码面判据：
+// synthetic 分支行（带 SYNTHETIC_NO_PCT 标记）不得出现 pct、不得带 value=、必须显式「未采集」；真实分支仍须输出 pct%。
+// 反向：把 synthetic 分支改回 value/「pct%」⇒ 本判据必红（test/board-p6-synthetic.test.js 反向表 mode 1）。
+check('V41 工作流示例态不渲染伪造百分比（synthetic 分支无 pct、显式未采集）', (function () {
+  const lines = core.split('\n')
+  const syn = lines.filter(function (ln) { return ln.indexOf('SYNTHETIC_NO_PCT') >= 0 })
+  if (syn.length !== 1) return false
+  const synLine = syn[0]
+  if (/pct/.test(synLine)) return false
+  if (/value=/.test(synLine)) return false
+  if (!/未采集/.test(synLine)) return false
+  const realLines = lines.filter(function (ln) { return /pct \+ '%<\/b>/.test(ln) && ln.indexOf('SYNTHETIC_NO_PCT') < 0 })
+  return realLines.length >= 1
+})())
+// P6 追加（B2 2026-12-07）：failures/打印**必须**在全部 check 之后——修前此处提前算 failures，导致 P6a/b/c 三条
+// 既不参与退出码也不被打印（判据永远绿=等于没有）。现移到文件末尾统一结算与打印。
 // P6（B1 2026-12-06）：空表不算全绿——V30/V31/V32 三条（ratio/pct 不许 0 装数；示例合成不计数；全仓 0 兜底命中必须逐条登记）
 const gapSrc = read('web/vendor/board2-gap.js')
 check('P6a board2-gap 空表比率 null+未采集（分母 0 不许 0.00）', /\? M \/ N : null/.test(gapSrc) && /ratio === null \? '未采集'/.test(gapSrc), 'gap.js:198 形态')
@@ -106,5 +119,8 @@ for (const [rp, txt] of Object.entries({ 'web/vendor/board2-gap.js': gapSrc, 'we
 }
 const unregistered = ratioZeroHits.filter(function (h) { return !RATIO_ZERO_WHITELIST.some(function (w) { return h.startsWith(w.split(' ')[0]) }) })
 check('P6c 全仓比率 0 兜底命中必须逐条登记（未登记即红）', unregistered.length === 0, unregistered.length === 0 ? '命中 ' + ratioZeroHits.length + ' 条（全部登记）' : '未登记：' + unregistered.join(' | '))
+const failures = checks.filter((c) => !c.pass)
+for (const c of checks) console.log((c.pass ? 'PASS ' : 'FAIL ') + c.name + (c.detail ? '  ' + c.detail : ''))
+console.log('')
 console.log(failures.length === 0 ? 'BOARD2_VIEWS_SMOKE: PASS (' + checks.length + ' checks)' : 'BOARD2_VIEWS_SMOKE: FAIL (' + failures.length + '/' + checks.length + ')')
 process.exit(failures.length === 0 ? 0 : 1)
