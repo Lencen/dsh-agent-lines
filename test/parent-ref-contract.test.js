@@ -111,7 +111,7 @@ test('不变量：schema user_version==15 与 protocolVersion==0.4 不随本实�
   const store = new LineStore(dbPath); store.close()
   const db = new DatabaseSync(dbPath)
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 15)
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 16)  // B2 G12（D1013）：SCHEMA_VERSION 15→16（prio 列 additive，NULL=NORMAL）
     assert.equal(PROTOCOL_VERSION, '0.4')
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }) }
 })
