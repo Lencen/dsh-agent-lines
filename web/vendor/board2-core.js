@@ -198,7 +198,7 @@
           var n = sk && Array.isArray(sk.skills) ? sk.skills.length : 0
           var okState = sk && sk.collected === true && st === 'ok'
           var val = okState ? String(n) : window.BD2Gap.auto('D2', '技能归档', {})
-          var why = okState ? ('skills/ 下 ' + n + ' 份技能文件 · 状态 ok') : ('状态 ' + st + '｜空集或缺节按未采集计，不得显示 0 条全绿')
+          var why = okState ? ('skills/ 下 ' + n + ' 份技能文件 · 状态 ok') : ('状态 ' + st + '｜空集与缺节按 D2 机检口径计，不得显示为 0 条')
           return ovKpi('技能归档', val, why)
         })()
     }
