@@ -10,7 +10,7 @@
 - P0 兼容：DSH 0.2.2-rc.5 移除 agentTeams `tryMembership`/`listMembers` 后，团队板与指标降级为「未采集」并显式标注，不再假装有数据（详见 KNOWN_ISSUES / README 已知问题行）。
 - P1–P6 判据补强：UNVERIFIED 四态（缺对象不进 PASS 计数）、npm 真值对账（C14d）、声明态校验（C15/C7 待发布期口径）、SKIP 白名单登记（C21）、双结论互斥（RED_DOUBLE_VERDICT）、看板示例态不渲染伪造百分比（V41 + 渲染层 P6R）。
 - P6 渲染补强与看板两个数：示例态进度位改 BD2Gap 机检节点（禁裸「未采集」，E1.5）、新增 Chrome 渲染层判据（真 DOM 验无 null%）、/api/live 增 priorityQueue 且口径与 `priority.*` 单源（不读 env）。
-- 打包面白名单：`files` 含 scripts/ 与 schema/（包内可自跑门禁与契约校验）；`npm pack` 110 文件、`schema/message.v0_4.json` 增 `prio` 属性。
+- 打包面白名单：`files` 含 scripts/ 与 schema/（包内可自跑门禁与契约校验）；包面文件数不手写（D944），以 `node scripts/check-pack-contents.mjs` 判据为准（internal=0）；`schema/message.v0_4.json` 增 `prio` 属性。
 
 ## 0.15.1（2026-12-02）
 

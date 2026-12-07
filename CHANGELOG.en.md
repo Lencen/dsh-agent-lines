@@ -10,7 +10,7 @@ English | [中文](CHANGELOG.md)
 - P0 compatibility: after DSH 0.2.2-rc.5 removed agentTeams `tryMembership`/`listMembers`, the team board and metrics degrade to an explicit "not collected" state instead of pretending to have data (see KNOWN_ISSUES / README known-issue line).
 - P1-P6 criteria hardening: UNVERIFIED four states (missing objects never count as PASS), npm truth reconciliation (C14d), declared-state checks (C15/C7 pending-period semantics), SKIP whitelist registration (C21), mutually exclusive verdicts (RED_DOUBLE_VERDICT), and no fabricated percentages on example data (V41 + render-level P6R).
 - P6 render hardening and board two numbers: the example-state progress cell now uses a BD2Gap machine-checkable node (no bare "not collected", E1.5), a new Chrome render-level criterion proves the real DOM has no null%, and /api/live gains priorityQueue whose values come from the single `priority.*` source (no env reads).
-- Packaging whitelist: `files` ships scripts/ and schema/ (gates and contract checks run from inside the package); `npm pack` has 110 files and `schema/message.v0_4.json` gains the `prio` property.
+- Packaging whitelist: `files` ships scripts/ and schema/ (gates and contract checks run from inside the package); the pack file count is not written by hand (D944) - the `node scripts/check-pack-contents.mjs` criterion is the source of truth (internal=0); `schema/message.v0_4.json` gains the `prio` property.
 
 ## 0.15.1 (2026-12-02)
 
