@@ -128,8 +128,8 @@ const STATE_WORD_MUTATIONS = {
     expect: 'G-P3-b 必红（断言 C20 红 实际绿）',
     kind: 'replace',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布']\n  const EN_WORDS = ['released', 'pending release', 'unreleased']\n  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased' }",
-    to: "  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '马上发布'] // 反向R-P3-2：枚举放开\n  const EN_WORDS = ['released', 'pending release', 'unreleased', 'very soon']\n  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '马上发布': 'released' }",
+    from: "  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '未单独发布']\n  const EN_WORDS = ['unreleased', 'pending release', 'released']\n  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '未单独发布': 'unreleased' }",
+    to: "  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '未单独发布', '马上发布'] // 反向R-P3-2：枚举放开\n  const EN_WORDS = ['unreleased', 'pending release', 'released', 'very soon']\n  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '未单独发布': 'unreleased', '马上发布': 'released' }",
   },
 }
 

@@ -434,9 +434,11 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
 // 词表内词 = 该态；词表外 = unspecified（与真未声明同态面）；同态比对的红锚 = 异态，一侧改了另一侧没跟。
 {
   const c20Name = 'C20 changelog zh/en state-word parity'
-  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布']
-  const EN_WORDS = ['released', 'pending release', 'unreleased']
-  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased' }
+  // P3-B（B1 四修 a）：0.11.6 原史复合注「未单独发布」≡ en 原史 unreleased/folded——不改历史，只补映射（两侧同态）。
+  // P3-B 修：'unreleased' 含子串 'released'，EN_WORDS 先匹配更具体的词（includes 无词边界）——两注释行置于词表三行之上，保持 from 锚形态稳定。
+  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '未单独发布']
+  const EN_WORDS = ['unreleased', 'pending release', 'released']
+  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '未单独发布': 'unreleased' }
   const heads = (p) => [...read(p).matchAll(/^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[ \t]*[（(]([^)）]*)[)）]/gm)]
   const findZh = (raw) => {
     const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:[，,]\s*)?/, '').trim()
