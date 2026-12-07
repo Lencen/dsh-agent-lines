@@ -6,7 +6,7 @@
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前发布：v0.15.2（2026-12-07；回退位 v0.15.1）——0.15.2 = G12 急缓插队（默认关闭，D1013；priority.enabled 显式开启；未开启与 0.15.1 行为逐字节一致）；详见 CHANGELOG；回退位 v0.15.1（卡死可见 / 对方忙时不再白等 / 心跳不再白写 + 13 条判据缺陷修复）。
+> 当前发布：v0.15.1（2026-12-02；回退位 v0.15.0）——0.15.2 待发布（G12 急缓插队，默认关闭 D1013；priority.enabled 显式开启；未开启与 0.15.1 行为逐字节一致；发布后由 release 线把本行改回）；0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG。
 
 > **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
 
@@ -738,7 +738,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.2`（2026-12-07；回退位 `0.15.1`）（维护期）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.15.1`（2026-12-02；回退位 `0.15.0`）（维护期）；`0.15.2` 待发布（G12 急缓插队，默认关）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 

@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, stat
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import http from 'node:http'
 
 // ============================================================================
 // P3-D（W12-doc）：last_seen 与 lastActivityAt 的语义必须写进文档，且由门禁咬住。
@@ -289,7 +290,8 @@ test('G-P1-a 未登记缺对象 ⇒ UNVERIFIED 行 + rc=2 + --json unverified=1�
   }
   const wl = join(dir, 'criteria', 'expected-skips.json')
   const src = readFileSync(wl, 'utf8')
-  const entry = '"check": "C14b release claims match tag"'
+  // B2（2026-12-07）：C14b 在待发布期有两条登记（missing=git tag / missing=待发布版本），锚必须带 missing 才唯一
+  const entry = ['"check": "C14b release claims match tag",', '      "missing": "git tag"'].join('\n')  // B2：C14b 待发布期有两条登记，锚必须带 missing 才唯一
   assert.equal(src.split(entry).length - 1, 1, '白名单条目锚必须唯一命中（副本=' + dir + '）')
   writeFileSync(wl, src.replace(entry, '"check": "C14b-p1-a-removed"')) // 摘掉登记 ⇒ 意外跳过
   const result = gate(dir)
@@ -366,9 +368,22 @@ test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmT
   copyTree(dir)
   applyP2Mutation(dir)
   // B2（0.15.2）：待发布期 C14d 走待发布豁免（不问 registry），na 路径在本夹具测不到——
-  // 夹具把 CHANGELOG 状态词改为已发布态（中英同改保 C20 互锁不红）以测 na；真发布后两处替换 no-op（状态词本来已发布），断言恒态。
+  // 夹具把状态改成「已发布且版本一致」的收敛态以测 na：CHANGELOG 去掉待发布词（中英同改保 C20），
+  // package 版本与 README「当前发布」同设为 CHANGELOG 首节版本，并把 README 里限定到 0.15.2 的「待发布」字样去掉（C7）。
   { const zh = join(dir, 'CHANGELOG.md'); const z = readFileSync(zh, 'utf8'); if (z.includes('，待发布')) writeFileSync(zh, z.replace('，待发布', '')) }
   { const en = join(dir, 'CHANGELOG.en.md'); const e = readFileSync(en, 'utf8'); if (e.includes(', pending release')) writeFileSync(en, e.replace(', pending release', '')) }
+  {
+    const zhPath = join(dir, 'README.md')
+    let t = readFileSync(zhPath, 'utf8')
+    t = t.replace('当前发布：v0.15.1', '当前发布：v0.15.2').replace('当前发布 `0.15.1`', '当前发布 `0.15.2`')
+    t = t.replace(/0\.15\.2 待发布（[^）]*）/g, '0.15.2').replace(/；`0\.15\.2` 待发布（[^）]*）/g, '')
+    writeFileSync(zhPath, t)
+    const enPath = join(dir, 'README.en.md')
+    let u = readFileSync(enPath, 'utf8')
+    u = u.replace('Current release: v0.15.1', 'Current release: v0.15.2').replace('Current release `0.15.1`', 'Current release `0.15.2`')
+    u = u.replace(/0\.15\.2 pending release \([^)]*\)/g, '0.15.2').replace(/；`0\.15\.2` pending release \([^)]*\)/g, '')
+    writeFileSync(enPath, u)
+  }
   const result = gate(dir, { DSH_NPM_REGISTRY: 'http://127.0.0.1:9' }) // 不监听端口 = 等价断网
   assert.equal(result.status, 2, '不可达必须 UNVERIFIED rc=2；实际=' + result.status + '；尾=' + result.raw.slice(-300))
   const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
@@ -474,4 +489,80 @@ test('G-P3-d 两侧同改非法词（zh 马上发布 + en very soon）⇒ C20 �
   const c20 = (result.payload?.checks ?? []).find(c => c.name.includes('C20'))
   assert.equal(c20?.pass, false, 'C20 必须红：词表外状态位词 fail-closed（两侧同改非法词不再同态装绿）；' + JSON.stringify(c20))
   assert.match(String(c20?.detail ?? ''), /词表外状态位词/, 'C20 必须点名词表外状态位词')
+})
+
+// ============================================================================
+// P4（B2 2026-12-07 ②）：待发布豁免**发布后必须失效**——registry latest == package 版本时仍 skip 即红。
+// 判定逻辑拆到 scripts/lib/npm-truth.mjs 的纯函数 decideNpmTruth（三轴：pendingWord / reachable / latest），
+// 本用例逐格验判定表 + 咬门禁接线；反向把纯函数改回「待发布一律 pending」⇒ 判定表用例必红。
+// 这么做的原因：真打 npm 证明「发布后失效」= 必须真发布，施工期不可能；纯函数让守门逻辑提前可验，
+// 且接线由源级断言咬住（门禁里有 decideNpmTruth( 调用，pending 分支按 verdict.result 分流）。
+// ============================================================================
+const NPM_TRUTH_PATH = join(TREE, 'scripts', 'lib', 'npm-truth.mjs')
+const GATE_PATH = join(TREE, 'scripts', 'check-docs-consistency.mjs')
+
+function loadNpmTruth(source) {
+  const href = 'data:text/javascript;base64,' + Buffer.from(source, 'utf8').toString('base64')
+  return import(href)
+}
+
+test('P4-1 判定表：待发布期 registry 已见该版本 ⇒ 必判 mismatch（豁免失效），其余三轴组合按表', { timeout: 120_000 }, async () => {
+  const { decideNpmTruth } = await loadNpmTruth(readFileSync(NPM_TRUTH_PATH, 'utf8'))
+  const base = { pkgVersion: '0.15.2', headNote: '2026-12-07，待发布' }
+  // ① 待发布 + registry 已见该版本 ⇒ mismatch（发布后守门）
+  {
+    const v = decideNpmTruth({ ...base, pendingWord: true, reachable: true, latest: '0.15.2' })
+    assert.equal(v.result, 'mismatch', '待发布但 registry latest 已是该版本 ⇒ 必须判 mismatch；实际=' + JSON.stringify(v))
+    assert.match(v.reason, /豁免失效/, 'mismatch 必须点名「豁免失效」；实际=' + v.reason)
+  }
+  // ② 待发布 + registry 未见该版本 ⇒ pending（正常放行）
+  {
+    const v = decideNpmTruth({ ...base, pendingWord: true, reachable: true, latest: '0.15.1' })
+    assert.equal(v.result, 'pending', '待发布且 registry 未见 ⇒ pending；实际=' + JSON.stringify(v))
+  }
+  // ③ 待发布 + registry 不可达 ⇒ pending（不装绿也不装红，SKIP 由白名单登记兜底）
+  {
+    const v = decideNpmTruth({ ...base, pendingWord: true, reachable: false, latest: null })
+    assert.equal(v.result, 'pending', '待发布且不可达 ⇒ pending；实际=' + JSON.stringify(v))
+  }
+  // ④ 已发布 + registry 一致 ⇒ ok
+  {
+    const v = decideNpmTruth({ pkgVersion: '0.15.2', pendingWord: false, headNote: '', reachable: true, latest: '0.15.2' })
+    assert.equal(v.result, 'ok', '已发布且 registry 一致 ⇒ ok；实际=' + JSON.stringify(v))
+  }
+  // ⑤ 已发布 + registry 不一致 ⇒ mismatch
+  {
+    const v = decideNpmTruth({ pkgVersion: '0.15.2', pendingWord: false, headNote: '', reachable: true, latest: '0.15.1' })
+    assert.equal(v.result, 'mismatch', '已发布但 registry 不一致 ⇒ mismatch；实际=' + JSON.stringify(v))
+  }
+  // ⑥ 已发布 + 不可达 ⇒ na（P1 四态：未检不是通过）
+  {
+    const v = decideNpmTruth({ pkgVersion: '0.15.2', pendingWord: false, headNote: '', reachable: false, latest: null })
+    assert.equal(v.result, 'na', '已发布且不可达 ⇒ na；实际=' + JSON.stringify(v))
+  }
+})
+
+test('P4-2 接线：门禁 C14d 必须调 decideNpmTruth 且按其 result 分流（不许内联自 declared）', { timeout: 120_000 }, () => {
+  const gate = readFileSync(GATE_PATH, 'utf8')
+  assert.match(gate, /import \{ decideNpmTruth \} from '\.\/lib\/npm-truth\.mjs'/, '门禁必须 import 判定纯函数（否则判定表与实跑脱钩）')
+  assert.match(gate, /const verdict = decideNpmTruth\(\{ pkgVersion, pendingWord, headNote, reachable: latest !== null, latest \}\)/, 'pending 分支必须把三轴真值交给纯函数判')
+  assert.match(gate, /if \(verdict\.result === 'mismatch'\)/, 'mismatch 必须按 verdict 分流到 fail（红）')
+  // C21：豁免登记表必须含 C14d（Lead 15:14 ②：代码不得自 declared SKIP）
+  const skips = JSON.parse(readFileSync(join(TREE, 'criteria', 'expected-skips.json'), 'utf8'))
+  const c14dEntry = (skips.skips || []).find((s) => s && String(s.check).includes('C14d') && s.missing === '待发布版本')
+  assert.ok(c14dEntry, 'expected-skips.json 必须登记 C14d（check+missing+reason）；实际=' + JSON.stringify((skips.skips || []).map((s) => [s.check, s.missing])))
+  assert.ok(String(c14dEntry.reason || '').length > 10, 'C14d 登记条目必须写明 reason（为什么可以跳过）')
+})
+
+test('P4-3 反向：纯函数改回「待发布一律 pending」⇒ P4-1 的 mismatch 断言必红', { timeout: 120_000 }, async (t) => {
+  // 独立开关（不改树、不占四族反向语义）：只在内存里变异纯函数后重新 import，故可与 C19/P1/P2/P3 族并存
+  if (process.env.DSH_NPM_TRUTH_PUBLISHED_REVERSE !== '1') return t.skip('未设置 DSH_NPM_TRUTH_PUBLISHED_REVERSE=1（正向跑不带反向）')
+  const src = readFileSync(NPM_TRUTH_PATH, 'utf8')
+  const from = 'if (latestKnown && latest.trim() === ver) {'
+  const to = 'if (false) {  // 反向 P4：发布后守门被删（待发布一律 pending）'
+  assert.equal(src.split(from).length - 1, 1, 'P4 反向锚必须唯一命中 npm-truth.mjs')
+  const { decideNpmTruth } = await loadNpmTruth(src.replace(from, to))
+  const v = decideNpmTruth({ pkgVersion: '0.15.2', pendingWord: true, headNote: '待发布', reachable: true, latest: '0.15.2' })
+  assert.equal(v.result, 'pending', '反向：守门被删后必须落回 pending（否则反向不成立）；实际=' + JSON.stringify(v))
+  assert.throws(() => assert.equal(v.result, 'mismatch', '正向断言：必须判 mismatch'), /必须判 mismatch/, '反向：正向的 mismatch 断言必须真的抛错（守门删除即被咬住）')
 })

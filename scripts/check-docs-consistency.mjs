@@ -12,6 +12,8 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+// B2（2026-12-07 ②）：发布声明判定拆成纯函数（判定表可单测、门禁只取数+接线，避免「只有真发布才验得了」）
+import { decideNpmTruth } from './lib/npm-truth.mjs'
 import { guardArgs } from './lib/args-guard.mjs'
 import { checkC19 } from './lib/docs-time-fields.mjs'
 
@@ -53,6 +55,11 @@ function read(p) { return readFileSync(resolve(ROOT, p), 'utf8') }
 
 // P1（B1 2026-12-06）：缺数据不许装绿——SKIP 点必须写「缺哪个对象」；预期跳过（白名单登记）计 INFO（rc 仍 0），
 // 未登记 ⇒ UNVERIFIED（rc=2，不进 PASS 计数）。白名单与 P6 词表同源（words.unverified/emptySet）。
+// ⑫（Lead 2026-12-07 15:14 ③）：--json 必须纯净——人读文本走 stderr，stdout 只留 JSON。jsonOutput 必须早于任何打印。
+const jsonOutput = process.argv.includes('--json')
+const C14D_NAME = 'C14d npm truth (registry 对账已发布声明)'
+const C14B_NAME = 'C14b release claims match tag'
+const PENDING_MISSING = '待发布版本'  // expected-skips.json 登记用的 missing 词（C14d/C14b 两处待发布豁免共用）
 const expectedSkipsPath = 'criteria/expected-skips.json'
 let expectedSkips = null
 try { expectedSkips = JSON.parse(read(expectedSkipsPath)) } catch { expectedSkips = null }
@@ -169,17 +176,27 @@ const PAIRS = [
 }
 
 // ---------- C7 过期标记扫描（README/docs，排除 CHANGELOG） ----------
+// B2（2026-12-07，Lead 15:14 ①）：待发布期的 README 必须声明「当前发布仍是上一个版本 + 新版本待发布」，
+// 所以「待发布」不能全域禁——改为**限定用法**：只允许紧邻待发布版本号的行内使用（例如「0.15.2 待发布」），
+// 且该版本必须确实是 CHANGELOG 里标注待发布的 package 版本；裸「待发布」作为状态标记仍红（防 0.14.2 那类陈旧声明）。
 {
   const files = ['README.md', 'README.en.md',
     ...readdirSync(resolve(ROOT, 'docs')).filter(f => f.endsWith('.md')).map(f => 'docs/' + f)]
+  const pkgVersion = JSON.parse(read('package.json')).version
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pendingKnown = /待发布|未发布|未单独发布/.test(headNote)
   const bad = []
   for (const f of files) {
     const text = read(f)
-    for (const marker of ['HOLD', '待用户批准', '待发布', '仍 HOLD']) {
+    for (const marker of ['HOLD', '待用户批准', '仍 HOLD']) {
       if (text.includes(marker)) bad.push(f + ' contains "' + marker + '"')
     }
+    if (text.includes('待发布')) {
+      const badLines = text.split('\\n').filter((ln) => ln.includes('待发布') && !(pendingKnown && ln.includes(pkgVersion)))
+      if (badLines.length) bad.push(f + ' contains 非法「待发布」（只允许紧邻待发布版本 ' + pkgVersion + ' 的行内使用）: ' + String(badLines[0]).trim().slice(0, 60))
+    }
   }
-  if (bad.length === 0) ok('C7 no stale HOLD/pending markers')
+  if (bad.length === 0) ok('C7 no stale HOLD/pending markers（待发布用法限定到 ' + (pendingKnown ? pkgVersion : '无待发布期') + '）')
   else fail('C7 no stale markers', bad.join('; '))
 }
 
@@ -378,7 +395,7 @@ const PAIRS = [
 
 // ③ RED_DOUBLE_VERDICT：SKIP 结论登记表——输出前与 checks 按名对账，同名既 SKIP 又 PASS ⇒ 直接红。
 const skipNames = new Set()
-const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + name + ' (' + detail + ')') }
+const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.error : console.log)('SKIP ' + name + ' (' + detail + ')') }
 // ---------- C14d npm 真值（P2/B1 2026-12-06）：声明已发布 ⇒ registry 问真值，问不到 = 未检不装绿 ----------
 {
   const c14dName = 'C14d npm truth (registry 对账已发布声明)'
@@ -394,9 +411,28 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
     checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (用户显式 --npm-truth=off; 知情跳过真值检查)' })
     noteSkip(c14dName, '用户显式关闭 npm 真值检查（--npm-truth=off）')
   } else if (pendingWord) {
-    npmTruthResult = 'pending'
-    checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + pkgVersion + ' 不做 registry 对账——CHANGELOG 状态词: ' + headNote.trim() + '；发布后自动恢复)' })
-    noteSkip(c14dName, '待发布版本不对账（CHANGELOG 状态词=待发布/未发布；B2 0.15.2 起）')
+    // ②（Lead 2026-12-07 15:14）：待发布豁免不是代码自说自话——必须登记 criteria/expected-skips.json；
+    // 且发布后必须失效：只要 registry 能看到 latest === pkgVersion，待发布声明即过期，直接红（仍 skip 即红）。
+    const expectedSkip = isExpectedSkip(c14dName, PENDING_MISSING)
+    let latest = null
+    try {
+      const rp = spawnSync('npm', ['view', pkgName, 'version', '--json', '--registry', registryBase], { encoding: 'utf8', timeout: 8000, maxBuffer: 1024 * 1024 })
+      const out = String(rp.stdout || '').trim()
+      if (rp.status === 0 && out !== '') { try { const parsed = JSON.parse(out); latest = typeof parsed === 'string' ? parsed : (parsed && parsed.version) || null } catch {} }
+    } catch {}
+    const verdict = decideNpmTruth({ pkgVersion, pendingWord, headNote, reachable: latest !== null, latest })
+    if (verdict.result === 'mismatch') {
+      npmTruthResult = 'mismatch'
+      fail(c14dName, verdict.reason)  // 发布后守门（②）：registry 已见该版本 ⇒ 待发布声明过期，豁免失效
+    } else if (expectedSkip) {
+      npmTruthResult = 'pending'
+      checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + pkgVersion + ' 不做 registry 对账——CHANGELOG 状态词: ' + headNote.trim() + '；已登记 ' + expectedSkipsPath + '；registry latest=' + (latest === null ? '未取到' : latest) + ')' })
+      noteSkip(c14dName, PENDING_MISSING)
+    } else {
+      npmTruthResult = 'na'
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:白名单登记; 待发布豁免未在 ' + expectedSkipsPath + ' 登记——按 P1 四态计未检)' })
+      noteSkip(c14dName, '缺对象:白名单登记（待发布豁免未登记）')
+    }
   } else {
     // npm view --json --registry <base>：rc=0+JSON ⇒ 可达（ok/mismatch 按声明对账）；E404 ⇒ mismatch；网络/超时 ⇒ na（UNVERIFIED）
     const r = spawnSync('npm', ['view', pkgName, 'version', 'dist-tags', 'versions', '--json', '--registry', registryBase], { encoding: 'utf8', timeout: 8000, maxBuffer: 8 * 1024 * 1024 })  // P2：字段版（实测 631B；全量 packument 超 1MB 默认 maxBuffer 致截断炸）
@@ -518,8 +554,14 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
     fail('C14b release claims match tag', 'no released version parsed from docs/index.html')
   } else if ((() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(released).replace(/[.*+?^${}()|[\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? /待发布|未发布|未单独发布/.test(m[1]) : false } catch { return false } })()) {
     // B2（0.15.2）：released 版本在 CHANGELOG 标注待发布 ⇒ 不对账 tag——发布序列（commit→tag→复跑门禁→publish）的 tag 阶段未到，tag 滞后属预期；发布后状态词转已发布自动恢复。
-    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + released + ' 不对账 tag——发布序列 tag 阶段未到；发布后恢复)' })
-    noteSkip('C14b release claims match tag', '待发布版本不对账 tag（B2 0.15.2 起）')
+    const expectedSkipB = isExpectedSkip(C14B_NAME, PENDING_MISSING)
+    if (expectedSkipB) {
+      checks.push({ name: C14B_NAME, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + released + ' 不对账 tag——发布序列 tag 阶段未到；已登记；发布后恢复)' })
+      noteSkip(C14B_NAME, PENDING_MISSING)
+    } else {
+      checks.push({ name: C14B_NAME, pass: true, detail: 'UNVERIFIED (缺对象:白名单登记; 待发布 tag 豁免未登记)' })
+      noteSkip(C14B_NAME, '缺对象:白名单登记（待发布 tag 豁免未登记）')
+    }
   } else if (released !== tags[0]) {
     fail('C14b release claims match tag', 'released=' + released + ' tag=' + tags[0] + '（按发布序列：commit→打 tag→复跑门禁→publish）')
   } else {
@@ -552,21 +594,34 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   else fail('D1 error-code table covers code', bad.join('; '))
 }
 
-// ---------- C15 README 当前发布版本 == package.json version（防状态描述过期） ----------
+// ---------- C15 README 当前发布版本 == 声明态版本（防状态描述过期；B2 2026-12-07 待发布期口径） ----------
+// 待发布期（package 版本在 CHANGELOG 标注待发布）：README「当前发布」必须仍写**上一个已发布版本**（未发布不得冒充已发布），
+// 且必须点名待发布版本；发布后状态词转已发布，本条自动回到 == package.json 的严口径。
 {
   const pkgVersion = JSON.parse(read('package.json')).version
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + esc(pkgVersion) + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pending = /待发布|未发布|未单独发布/.test(headNote)
+  const prevReleased = (() => {
+    const versions = [...read('CHANGELOG.md').matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((m) => m[1])
+    return versions.find((v) => v !== pkgVersion) ?? null
+  })()
+  const expectVersion = pending ? prevReleased : pkgVersion
   const targets = [
     ['README.md', /当前发布[：:]\s*v?(\d+\.\d+\.\d+)/],
     ['README.en.md', /Current release[：:]\s*v?(\d+\.\d+\.\d+)/],
   ]
   const bad = []
+  if (pending && expectVersion === null) bad.push('待发布期找不到上一个已发布版本（CHANGELOG 扫描失败）')
   for (const [file, re] of targets) {
-    const m = read(file).match(re)
+    const text = read(file)
+    const m = text.match(re)
     if (!m) bad.push(file + ': 未找到「当前发布/Current release」版本行')
-    else if (m[1] !== pkgVersion) bad.push(file + ': ' + m[1] + '（expect ' + pkgVersion + '）')
+    else if (m[1] !== expectVersion) bad.push(file + ': ' + m[1] + '（expect ' + expectVersion + (pending ? '——' + pkgVersion + ' 待发布，当前发布仍是上一个已发布版本' : '') + '）')
+    else if (pending && !text.includes(pkgVersion)) bad.push(file + ': 待发布期必须点名 ' + pkgVersion)
   }
-  if (bad.length === 0) ok('C15 README current release matches package.json (' + pkgVersion + ')')
-  else fail('C15 README current release matches package.json', bad.join('; '))
+  if (bad.length === 0) ok('C15 README current release matches declared state (' + expectVersion + (pending ? '；' + pkgVersion + ' 待发布' : '') + ')')
+  else fail('C15 README current release matches declared state', bad.join('; '))
 }
 
 // ---------- C16 README 版本小节「未发布候选」不得用于已发布版本（防文档漂移） ----------
@@ -745,6 +800,19 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   if (missing.length === 0) ok('C19 时间字段口径（last_seen = step 边界 vs lastActivityAt = 消息层）')
   else fail('C19 时间字段口径', 'missing: ' + missing.join(', '))
 }
+// ---------- C21 待发布豁免必须登记白名单（Lead 2026-12-07 15:14 ②：豁免不得由代码自 declared） ----------
+{
+  const pkgVersion = JSON.parse(read('package.json')).version
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + esc(pkgVersion) + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pending = /待发布|未发布|未单独发布/.test(headNote)
+  const required = pending ? [[C14D_NAME, PENDING_MISSING], [C14B_NAME, PENDING_MISSING]] : []
+  const missingReg = required.filter(([n, m]) => !isExpectedSkip(n, m))
+  if (expectedSkips === null) fail('C21 待发布豁免必须登记 expected-skips.json（含 C14d）', '白名单缺失或不可解析')
+  else if (missingReg.length) fail('C21 待发布豁免必须登记 expected-skips.json（含 C14d）', '未登记: ' + missingReg.map((x) => x[0]).join(' / '))
+  else ok('C21 待发布豁免已登记 expected-skips.json（' + (pending ? 'C14d + C14b，missing=' + PENDING_MISSING : '非待发布期，无需登记') + '）')
+}
+
 // ---------- 输出 ----------
 const json = process.argv.includes('--json')
 // P1（B1）：SKIP 两态计数前置（json 与人读共用）；UNVERIFIED 不进 PASS 计数。
