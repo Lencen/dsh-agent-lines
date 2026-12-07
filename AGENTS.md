@@ -16,8 +16,9 @@
 | Runs inside | the DSH Host process (plugin), not a separate daemon |
 | Default DB | `DSH_HOME/agent-lines/lines.db` (`DSH_HOME` defaults to `~/.dsh`); override with config `dbPath` or env `DSH_AGENT_LINES_DB` |
 | DB mode | SQLite + WAL; file `0600`, directory `0700` |
-| Schema version | **15** (`PRAGMA user_version`); additive migrations only |
+| Schema version | **16** (`PRAGMA user_version`); additive migrations only——B2 G12（D1013）+`prio` 列（NULL=NORMAL 不回填） |
 | Cross-machine | **not supported** (local lease + local SQLite by design) |
+| `messages.prio` | G12（B2 0.15.2 D1013）：急缓三档 `INTERRUPT`\|`PRIORITY`\|`NORMAL`（与平台三档同词表，同源 poller.py:1222，禁自造第四套）；入站未知/缺字段 ⇒ `NORMAL` 兜底；`NULL=NORMAL` 不回填（additive 迁移 15→16）；排序仅在 `priority.enabled=true`（默认关）时参与 claim 双键，未开启时行为与 0.15.1 一致 |
 
 ## 2. Configuration keys
 

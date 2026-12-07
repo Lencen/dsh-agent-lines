@@ -56,7 +56,7 @@ test('M1 新建库 user_version === SCHEMA_VERSION', () => {
   try {
     assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION,
       'M1：新建库必须直接落在 SCHEMA_VERSION=' + SCHEMA_VERSION)
-    assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 15, 'M1：0.14.5 的 SCHEMA_VERSION 必须仍是 15（加列是 V6b/V7 的活）')
+    assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 16, 'M1：B2 G12（D1013）SCHEMA_VERSION 升 16——prio 列 additive（NULL=NORMAL 不回填）')
   } finally { store.close() }
   assert.equal(userVersion(dbPath), SCHEMA_VERSION, 'M1：关闭后重读 user_version 仍应是 SCHEMA_VERSION')
 })
