@@ -32,7 +32,8 @@
       "contract": "claim 前置条件持有效租约；BEGIN IMMEDIATE 内完成状态迁移，失败不改行",
       "criteria": [
         "test/claim-tool.test.js",
-        "test/crash-injection.test.js"
+        "test/crash-injection.test.js",
+        "test/w13-priority.test.js"
       ],
       "observability": [
         "leases",
@@ -48,7 +49,72 @@
       "docs": [
         "docs/ARCHITECTURE.md"
       ],
-      "reverse": []
+      "reverse": [
+        {
+          "id": "R-G12-1",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=1 node --test test/w13-priority.test.js",
+          "expect": "G12-a（co-red G12-b/G12-c/G12-f1：开启态四条全红，单键回归必然连坐）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "单键回归：enabled 分支退回 0.15.1 单键 FIFO -> 实测：G12-a（co-red G12-b/G12-c/G12-f1：开启态四条全红，单键回归必然连坐）"
+        },
+        {
+          "id": "R-G12-2",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=2 node --test test/w13-priority.test.js",
+          "expect": "G12-b",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "配额常量失效：quota 拉到极大，急件永不降级 -> 实测：G12-b"
+        },
+        {
+          "id": "R-G12-3",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=3 node --test test/w13-priority.test.js",
+          "expect": "G12-c",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "超龄插队分支删除：starvation_jump 记账面消失 -> 实测：G12-c"
+        },
+        {
+          "id": "R-G12-4",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=4 node --test test/w13-priority.test.js",
+          "expect": "G12-d",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "claim 不再记 claimed 事件：状态台账断裂 -> 实测：G12-d"
+        },
+        {
+          "id": "R-G12-5",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=5 node --test test/w13-priority.test.js",
+          "expect": "G12-e",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "词表一处变更：tools.js enum 自抄一份并塞第四档 URGENT -> 实测：G12-e"
+        },
+        {
+          "id": "R-G12-6",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=6 node --test test/w13-priority.test.js",
+          "expect": "G12-g",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "KNOWN_ISSUES 只改英文行：中文已关闭、英文仍不排期 -> 实测：G12-g"
+        },
+        {
+          "id": "R-G12-7",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=7 node --test test/w13-priority.test.js",
+          "expect": "G12-f1（co-red G12-a/G12-b）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "双键回滚：外层 ORDER BY 退回单键 created_at -> 实测：G12-f1（co-red G12-a/G12-b）"
+        },
+        {
+          "id": "R-G12-8",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=8 node --test test/w13-priority.test.js",
+          "expect": "G12-off 默认关闭断言",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "priority.enabled 默认翻成 true：默认行为不再与 0.15.1 一致 -> 实测：G12-off 默认关闭断言"
+        }
+      ]
     },
     {
       "id": "m-dedupe",
