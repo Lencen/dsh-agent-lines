@@ -912,6 +912,37 @@
           "expect": "仅 G-G9-c 红"
         }
       ]
+    },
+    {
+      "id": "m-delivery-rerun",
+      "name": "交付闸：两种复跑模式结论一致（F2 D 段）",
+      "contract": "同一被验物两种模式跑，归一化后的 VERDICT 名字集合必须相等；只比 rc 不算一致（0.15.1 已证 rc 相同不代表集合相同）",
+      "criteria": [
+        "test/w15-rerun-consistency.test.js"
+      ],
+      "observability": [
+        "normalizeVerdicts",
+        "compareVerdicts",
+        "NON_DETERMINISTIC"
+      ],
+      "boundaries": [
+        "两模式集合不同",
+        "rc 相同集合不同",
+        "被验物不存在",
+        "参数形态"
+      ],
+      "fallback": "集合不同一律 NON_DETERMINISTIC rc=1，不降级成 WARN",
+      "docs": [
+        "docs/PLAN-0.15.2.md"
+      ],
+      "reverse": [
+        {
+          "case": "R-F2 D 段退化成只比 rc -> 实测 G-F2-b 必红（rc 相同而集合不同 ⇒ 漏判）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-F2-RERUN.md",
+          "how": "DSH_RERUN_COMPARE_REVERSE=1 node --test test/w15-rerun-consistency.test.js",
+          "expect": "仅 G-F2-b 红"
+        }
+      ]
     }
   ]
 }
