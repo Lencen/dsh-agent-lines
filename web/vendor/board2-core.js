@@ -184,7 +184,11 @@
           var na = window.BD2Gap.reason('D5')
           var urgent = pq && pq.available && typeof pq.urgent === 'number' ? String(pq.urgent) : na
           var over = pq && pq.available && typeof pq.overAge === 'number' ? String(pq.overAge) : na
-          var hint = pq && pq.available ? ('priority.enabled=' + (pq.enabled ? 'true' : 'false') + ' · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟') : 'prio 列未采集（0.15.1 及更早的库）'
+          var hint = !pq || !pq.available
+            ? 'prio 列未采集（0.15.1 及更早的库）'
+            : (pq.injected === false
+              ? 'priority 配置未注入看板（口径见 lib/priority-config.mjs 默认） · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟'
+              : 'priority.enabled=' + (pq.enabled ? 'true' : 'false') + ' · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟')
           return ovKpi('队列急件', urgent, 'queued 且 prio=INTERRUPT/PRIORITY · ' + hint) + ovKpi('普通超龄', over, 'queued 且 prio=NORMAL 且等待超阈值 · ' + hint)
         })()
     }
