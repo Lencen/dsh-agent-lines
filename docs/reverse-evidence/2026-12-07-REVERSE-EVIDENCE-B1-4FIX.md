@@ -39,3 +39,13 @@ w12 STATE_WORD_MUTATIONS=2 的 from/to 与新词表同步（含「未单独发�
 - env DSH_NPM_TRUTH_REVERSE=3 … G-P2-a / G-P2-c ⇒ 均 ok（mismatch/ok 路径不受双 na 分支变异影响，=3 红集精确）✅
 - node --test test/w12-doc.test.js ⇒ 13/13 rc=0 ✅
 - =1 红 G-P2-a、=2 红 G-P2-a+G-P2-c（旧锚不漂移）✅
+## d) P2-②：mode2 附带红隔离声明（P3-D 整体 rc 用例）
+
+背景（实测枚举）：DSH_NPM_TRUTH_REVERSE=2 是树级变异（registryBase 退本地不可达）——凡跑 gate(TREE) 且断言整体 rc 的用例都被连带。修复前全量 =2 红集：G-P2-a、G-P2-c（设计锚）+ P3-D「门禁整体 rc==0」（附带红）；G-P1-a/G-P1-b 用例显式 --npm-truth=off 不受影响（此前一轮红系 npm view 网络瞬断，与本变异无关，单跑复验绿记档）。
+
+处置（隔离方案，Lead 09:42 d 项两可之「或隔离」）：P3-D 整体 rc 用例加条件 skip——DSH_NPM_TRUTH_REVERSE === '2' 时跳过，skip 文本写明「mode2 树级变异连带 C14d na rc=2——非本变异对象；已知附带红，隔离声明」；其余模式（正向/=1/=3）零影响。
+
+实测原文：
+- env DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js ⇒ rc=1，红集= G-P2-a + G-P2-c（两条设计锚，精确）；skipped 1（P3-D 带声明文本）✅
+- node --test test/w12-doc.test.js ⇒ 13/13 rc=0 skipped=0（正向不受隔离条件影响）✅
+NaN

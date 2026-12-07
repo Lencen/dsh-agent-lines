@@ -221,7 +221,7 @@ test('P3-D：C19 单项绿（与门禁整体 rc 解耦；last_seen=step 边界 /
   assert.equal(c19.pass, true, 'C19 必须绿（单项判定，不看整体 rc）；detail=' + JSON.stringify(c19.detail))
 })
 
-test('P3-D：门禁整体 rc==0（独立用例；版本对齐存量红期间此用例红，发布线对齐后自动转绿——不挟持 C19 单项）', { timeout: 600_000 }, () => {
+test('P3-D：门禁整体 rc==0（独立用例；版本对齐存量红期间此用例红，发布线对齐后自动转绿——不挟持 C19 单项）', { timeout: 600_000, skip: process.env.DSH_NPM_TRUTH_REVERSE === '2' ? "mode2 树级变异（registry 退本地不可达）连带 C14d na rc=2——本用例断言门禁整体 rc==0，非本变异对象；已知附带红，隔离声明（Lead 09:42 d 项，见 evidence B1-4FIX d 节）" : false }, () => {
   const result = gate(TREE)
   assert.equal(result.status, 0, '文档门禁必须 rc=0；输出=' + result.raw.slice(-800))
 })
