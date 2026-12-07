@@ -213,6 +213,14 @@
           "how": "DSH_EMPTY_STATE_READINESS_REVERSE=24 node --test --test-name-pattern=F18",
           "expect": "rc=1，F18 静态红锚独自红（E3.5 空表分支同口径把守）",
           "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P6-EMPTY-SET-RATIO.md"
+        },
+        {
+          "id": "R-P2-3-unreachable-as-released",
+          "kind": "mutation",
+          "subject": "registry 不可达当已发布（na 装绿）",
+          "how": "DSH_NPM_TRUTH_REVERSE=3 node --test --test-name-pattern=G-P2-b",
+          "expect": "rc=1，G-P2-b 精确红（rc=2/UNVERIFIED/na 断言失守：不可达被装成 ok）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-B1-4FIX.md"
         }
       ]
     },

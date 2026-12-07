@@ -28,3 +28,14 @@ w12 STATE_WORD_MUTATIONS=2 的 from/to 与新词表同步（含「未单独发�
 - DSH_DOCS_STATE_WORD_REVERSE=1 / =2 定点红锚不因本修漂移（G-P3-a/G-P3-b 各自精确红）✅
 
 施工排障（实测）：w12 全量两轮各 2 红（G-P1-a/b、P3-D/G-P2-a）均系 C14d npm view 网络瞬断（UNVERIFIED 计数+1 / na≠mismatch）——单跑复验全绿，同 F2/F16 时序假红规则记档，非本修缺陷。
+## c) P2-①：mode 3「不可达→当已发布」⇒ G-P2-b 必红
+
+改动：NPM_TRUTH_MUTATIONS 补 3 号变异 R-P2-3——C14d 的两条 na 分支（ETIMEDOUT 超预算 + err 不可达）整体变异为 npmTruthResult='ok' + ok() 装绿（registry 不可达也当已发布）；反向开关守卫放行 NPM_TRUTH 1|2|3；ledger m-empty-state.reverse[] 挂 R-P2-3（len=12）。
+
+施工排障（实测三轮）：①初版 from 只变异 err 分支——G-P2-b 夹具实测 duration 12.9s（>8s spawnSync 预算），失败形态走 ETIMEDOUT 分支而非 err 分支，变异不命中 ⇒ =3 下 G-P2-b 仍绿（假锚）；②from 字面量 err.split 的 \n 转义在 JS 双引号串里被解析为真换行（与 gate 源文本字面反斜杠+n 不匹配 ⇒ anchor-hit=0）——双反斜杠定形；③表结构闭合行两次错位（行级插入的闭合与缩进），逐一定形。终版双分支全变异——无论夹具走超时还是拒绝连接都装绿 ⇒ G-P2-b 必红。
+
+实测原文：
+- env DSH_NPM_TRUTH_REVERSE=3 node --test --test-name-pattern=G-P2-b ⇒ rc=1 精确红锚：not ok 1 - G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmTruth=na（不许 PASS）——rc=2/UNVERIFIED/na 断言在装绿形态下失守 ✅
+- env DSH_NPM_TRUTH_REVERSE=3 … G-P2-a / G-P2-c ⇒ 均 ok（mismatch/ok 路径不受双 na 分支变异影响，=3 红集精确）✅
+- node --test test/w12-doc.test.js ⇒ 13/13 rc=0 ✅
+- =1 红 G-P2-a、=2 红 G-P2-a+G-P2-c（旧锚不漂移）✅

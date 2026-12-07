@@ -111,6 +111,14 @@ const NPM_TRUTH_MUTATIONS = {
     from: "  const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'",
     to: "  const registryBase = 'http://127.0.0.1:9' // 反向R-P2-2：registry URL 退回本地（不可达，不再问 npm 真值）",
   },
+  3: {
+    name: 'R-P2-3 不可达当已发布（na 装绿）',
+    expect: 'G-P2-b 必红（rc=2 断言失败：不可达被装成 ok 已发布）',
+    kind: 'replace',
+    file: 'scripts/check-docs-consistency.mjs',
+    from: "    } else if (r.error && r.error.code === 'ETIMEDOUT') {\n      npmTruthResult = 'na'\n      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; npm view 超预算——真值未检，走 P1 四态)' })\n      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 超预算）')\n    } else if (err) {\n      npmTruthResult = 'na'\n      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; ' + err.split(\'\\n\')[0].slice(0, 60) + '——真值未检，走 P1 四态)' })\n      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 不可达）')\n    }",
+    to: "    } else if (r.error && r.error.code === 'ETIMEDOUT') {\n      npmTruthResult = 'ok' // 反向R-P2-3：不可达当已发布（na 装绿）\n      ok(c14dName + ' (反向装绿: registry 超时也当已发布)')\n    } else if (err) {\n      npmTruthResult = 'ok' // 反向R-P2-3：不可达当已发布（na 装绿）\n      ok(c14dName + ' (反向装绿: registry 不可达也当已发布)')\n    }",
+  },
 }
 
 // P3（B1 2026-12-06）：CHANGELOG 状态词互锁族的变异表（DSH_DOCS_STATE_WORD_REVERSE=1|2）。
@@ -153,7 +161,7 @@ function copyTree(dir) {
 function prepareTree() {
   if (reverseMode === '') return ROOT
   const mutation = reverseEnvP1 !== '' ? UNVERIFIED_MUTATIONS[reverseEnvP1] : (reverseEnvP2 !== '' ? NPM_TRUTH_MUTATIONS[reverseEnvP2] : (reverseEnvP3 !== '' ? STATE_WORD_MUTATIONS[reverseEnvP3] : REVERSE_MUTATIONS[reverseMode]))
-  assert.ok(mutation, '未知的反向开关值（C19/UNVERIFIED/NPM_TRUTH/STATE_WORD 各族 1|2）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1 + ' P2=' + reverseEnvP2 + ' P3=' + reverseEnvP3)
+  assert.ok(mutation, '未知的反向开关值（C19/UNVERIFIED/NPM_TRUTH/STATE_WORD 各族 1|2；NPM_TRUTH 1|2|3）；C19=' + reverseEnvC19 + ' P1=' + reverseEnvP1 + ' P2=' + reverseEnvP2 + ' P3=' + reverseEnvP3)
   assertExternalDiskMounted(EXT_BASE)
   // 卫生（lead 12:33 缺口③）：上次被 kill 留下的同前缀副本 >1h 就清掉，避免 /media 上累积。
   try {
