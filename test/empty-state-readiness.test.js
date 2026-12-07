@@ -504,17 +504,16 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
   cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
   // P3/P4 连锁：导出树 CHANGELOG 双文是 0.15.0 包原配——不能整拷源仓 0.15.1 版（会与 package=0.15.0 在 C5/C6b 错配），
-  // 只做 C20 所需最小 patch：0.11.6 zh 词面（与 en released 对齐）+ 双文头部状态词声明句。
+  // 只做 C20 所需最小同步：0.11.6 zh 行对齐源仓原史（四修 a：原史+映射吸收复合注；旧 patched 态还原）+ 双文头部状态词声明句。
   for (const [f, decl] of [['CHANGELOG.md', '> 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。'], ['CHANGELOG.en.md', '> Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).']]) {
     const pe = join(EXPORT_TREE, f)
     let txt = readFileSync(pe, 'utf8')
     if (f === 'CHANGELOG.md') {
       const o = '## 0.11.6 (2026-11-11，未单独发布；内容并入 0.12.0)'
       const patched = '## 0.11.6 (2026-11-11，已发布；未单独发布；内容并入 0.12.0)'
-      if (!txt.includes(patched)) {
-        assert.equal(txt.split(o).length - 1, 1, '导出树 zh 0.11.6 锚唯一（原态；已 patch 态幂等跳过）')
-        txt = txt.replace(o, () => patched)
-      }
+      // 四修 a 连锁：目标态=源仓原史（映射已吸收复合注）；旧 patched 态还原。
+      if (txt.includes(patched)) txt = txt.replace(patched, () => o)
+      assert.equal(txt.split(o).length - 1, 1, '导出树 zh 0.11.6 锚唯一（原史态）')
     }
     if (!txt.includes('state words') && !txt.includes('状态词逐版本一致')) {
       const nl = txt.indexOf(String.fromCharCode(10))  // 头部首行后插声明句（indexOf 法，无 split 陷阱）

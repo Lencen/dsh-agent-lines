@@ -49,3 +49,12 @@ w12 STATE_WORD_MUTATIONS=2 的 from/to 与新词表同步（含「未单独发�
 - env DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js ⇒ rc=1，红集= G-P2-a + G-P2-c（两条设计锚，精确）；skipped 1（P3-D 带声明文本）✅
 - node --test test/w12-doc.test.js ⇒ 13/13 rc=0 skipped=0（正向不受隔离条件影响）✅
 NaN
+## 连锁（四修 a 引发，独立 commit 落链）：F11 导出树 0.11.6 目标态同步
+
+现象（npm 全链实测 363 pass 1 fail）：F11 断言 PASS_WITH_SKIPS 失守，导出树门禁 C20 红「0.11.6 状态不同: zh=released en=unreleased」。
+
+根因：F11 夹具每跑将源仓门禁脚本同步进导出树（四修 a/b 后为新版：EN 更序+未单独发布映射+fail-closed）；而夹具的 0.11.6 patch 目标态停在 P4 时代 patched 形态「已发布；未单独发布」（导出树共享文件残留该态）——新门禁下 zh=released vs en=unreleased 异态。
+
+修法：夹具目标态改为源仓原史「未单独发布；内容并入 0.12.0」（四修 a 口径：原史+映射吸收复合注）；旧 patched 态自动还原；幂等。
+
+实测：timeout 300 node --test --test-name-pattern=F11 ⇒ 1/1 rc=0（PASS_WITH_SKIPS (26 checks, 1 skipped)、C20 60 versions aligned）；npm 全链复跑见终报。
