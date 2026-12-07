@@ -200,8 +200,11 @@ L1 管理线会话（用户只说目标）
 
 ### 0.15.2
 
-- **G12 急缓插队（默认关闭，D1013）**：`priority.enabled` 控制取件顺序——默认 `false` 时与 0.15.1 行为逐字节一致（单键 FIFO）；开启后急件（INTERRUPT/PRIORITY）与超龄普通件可越序，配额与超龄插队上限保证普通件饥饿有界。`prio` 列随 SCHEMA_VERSION 16 additive 迁移（NULL=NORMAL 不回填），入站未知值兜底 NORMAL，词表与平台三档同源。
-
+- **G12 急缓插队（默认关闭，D1013）**：`priority.enabled` 控制取件顺序——默认 `false` 时与 0.15.1 行为逐字节一致（单键 FIFO）；开启后急件（INTERRUPT/PRIORITY）与超龄普通件可越序，配额与超龄插队上限保证普通件饥饿有界（自库态；端到端随外部 P1 单 D914，未落地前写「待复验」）。`prio` 列随 SCHEMA_VERSION 16 additive 迁移（NULL=NORMAL 不回填），入站未知值兜底 NORMAL，词表与平台三档同源。
+- **P0 兼容**：DSH 0.2.2-rc.5 移除 agentTeams `tryMembership`/`listMembers` 后团队板与指标降级为显式「未采集」，不再假装有数据。
+- **P1–P6 判据补强**：UNVERIFIED 四态 / npm 真值对账 / 声明态校验 / SKIP 白名单登记 / 双结论互斥 / 示例态不渲染伪造百分比。
+- **P6 渲染补强 + 看板两个数**：进度位改 BD2Gap 机检节点、新增 Chrome 渲染层判据、/api/live 增 priorityQueue（口径与 priority.* 单源，不读 env）。
+- **打包面**：`files` 含 scripts/ 与 schema/；npm pack 110 文件。
 ### 0.15.1：卡死能看见、对方忙时不再白等、心跳不再白写（已发布 2026-12-02）
 
 - 卡死可见：`line_list` / `line_status` 新增派生 `turn.turnState` —— `thinking` / `stuck` / `idle` / `unknown`（显式不可判，不猜）；阈值 `turnStuckThresholdMs`（默认 120000，env `DSH_LINE_TURN_STUCK_MS` 可覆盖）；零迁移。
