@@ -429,3 +429,20 @@ test('G-P3-c 删 zh 侧状态词声明句 ⇒ C20 必红（互指双向句锚定
   assert.equal(c20?.pass, false, 'C20 必须红：互指声明句缺一侧；' + JSON.stringify(c20))
   assert.match(String(c20?.detail ?? ''), /状态词声明句/, 'C20 必须点名声明句缺失')
 })
+
+test('G-P3-d 两侧同改非法词（zh 马上发布 + en very soon）⇒ C20 必红（fail-closed，不再同态装绿）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-p3-d-')
+  copyTree(dir)
+  applyP3Mutation(dir)
+  const pz = join(dir, 'CHANGELOG.md'), pe = join(dir, 'CHANGELOG.en.md')
+  const sz = readFileSync(pz, 'utf8'), se = readFileSync(pe, 'utf8')
+  assert.equal(sz.split('## 0.15.1（2026-12-02）').length - 1, 1, 'zh 0.15.1 头锚唯一')
+  assert.equal(se.split('## 0.15.1 (2026-12-02)').length - 1, 1, 'en 0.15.1 头锚唯一')
+  // Lead 09:42 复现形态：两侧同改词表外状态位词——旧实现两侧同 unspecified 同态装绿；fail-closed 后词表外状态位词本身必红。
+  writeFileSync(pz, sz.replace('## 0.15.1（2026-12-02）', () => '## 0.15.1（2026-12-02，马上发布）'))
+  writeFileSync(pe, se.replace('## 0.15.1 (2026-12-02)', () => '## 0.15.1 (2026-12-02, very soon)'))
+  const result = gate(dir)
+  const c20 = (result.payload?.checks ?? []).find(c => c.name.includes('C20'))
+  assert.equal(c20?.pass, false, 'C20 必须红：词表外状态位词 fail-closed（两侧同改非法词不再同态装绿）；' + JSON.stringify(c20))
+  assert.match(String(c20?.detail ?? ''), /词表外状态位词/, 'C20 必须点名词表外状态位词')
+})

@@ -15,3 +15,16 @@
 - DSH_DOCS_STATE_WORD_REVERSE=2 node --test --test-name-pattern=G-P3-b ⇒ rc=1 精确红锚：not ok 1 - G-P3-b 词表外状态词不入合法面（zh 非法词 + en released ⇒ 异态必红）✅（=2 变异锚已随新词表同步：马上发布/very soon 入枚举+映射 → G-P3-b 断言失守红）
 
 w12 STATE_WORD_MUTATIONS=2 的 from/to 与新词表同步（含「未单独发布」条目）；C20 块注释移至词表三行之上（保持 from 锚形态稳定——施工中两次锚失配均为此类，已修）。
+## b) P3-A：词表外状态位词 fail-closed（两侧同改非法词必红）
+
+改动：C20 加 STATUS_DOMAIN（/发布|release|tag|pending|soon/i）+ KNOWN_NOTES 登记扩展注 + scanStatus 段级扫描——段含状态域 token 但既非词表词也非登记扩展注 ⇒ 红「词表外状态位词」（与「状态不同」并列独立红锚）；w12 补 G-P3-d 用例（Lead 09:42 复现形态：zh 0.15.1 加「马上发布」/ en 加「very soon」）。
+
+登记扩展注（真实语料 61+61 头全量枚举实测，词表外状态位段仅此四段）：zh「已打 tag」「GitHub Release 为预发布」；en「tagged」「npm pending」。
+
+实测原文：
+- node scripts/check-docs-consistency.mjs ⇒ DOCS_CONSISTENCY: PASS (26 checks) rc=0（61 版零误伤）✅
+- node --test test/w12-doc.test.js ⇒ 13/13 rc=0（含新 G-P3-d）✅
+- DSH_DOCS_STATE_WORD_REVERSE=2 … G-P3-d ⇒ rc=1（=2 枚举放开下 G-P3-d 经「状态不同 released vs very soon」仍红——断言成立，=2 红集保持精确）✅
+- DSH_DOCS_STATE_WORD_REVERSE=1 / =2 定点红锚不因本修漂移（G-P3-a/G-P3-b 各自精确红）✅
+
+施工排障（实测）：w12 全量两轮各 2 红（G-P1-a/b、P3-D/G-P2-a）均系 C14d npm view 网络瞬断（UNVERIFIED 计数+1 / na≠mismatch）——单跑复验全绿，同 F2/F16 时序假红规则记档，非本修缺陷。

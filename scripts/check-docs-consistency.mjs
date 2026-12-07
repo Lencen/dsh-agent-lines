@@ -439,6 +439,20 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '未单独发布']
   const EN_WORDS = ['unreleased', 'pending release', 'released']
   const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '未单独发布': 'unreleased' }
+  // P3-A（B1 四修 b）：状态位词 fail-closed——段含状态域 token（发布|release|tag|pending|soon）但既非词表词也非登记扩展注 ⇒ 红。
+  // 两侧同改非法词（马上发布/very soon）不再以 unspecified=unspecified 同态装绿（Lead 09:42 复现形态）。
+  const STATUS_DOMAIN = /发布|release|tag|pending|soon/i
+  const KNOWN_NOTES = ['已打 tag', 'GitHub Release 为预发布', 'tagged', 'npm pending']  // 登记扩展注（真实语料 61+61 头枚举实测，仅此四段，见 evidence）
+  const scanStatus = (raw, words) => {
+    const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:[，,]\s*)?/, '').trim()
+    const out = []
+    for (const seg of rest.split(/[；;，,]/)) {
+      const s = seg.trim()
+      if (!s) continue
+      if (STATUS_DOMAIN.test(s) && !words.some((w) => s.includes(w)) && !KNOWN_NOTES.includes(s)) out.push(s)
+    }
+    return out
+  }
   const heads = (p) => [...read(p).matchAll(/^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[ \t]*[（(]([^)）]*)[)）]/gm)]
   const findZh = (raw) => {
     const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:[，,]\s*)?/, '').trim()
@@ -450,8 +464,8 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
     for (const w of EN_WORDS) if (rest.includes(w)) return w
     return 'unspecified'
   }
-  const hz = heads('CHANGELOG.md').map(m => [m[1], findZh(m[2])])
-  const he = heads('CHANGELOG.en.md').map(m => [m[1], findEn(m[2])])
+  const hz = heads('CHANGELOG.md').map(m => [m[1], findZh(m[2]), m[2]])
+  const he = heads('CHANGELOG.en.md').map(m => [m[1], findEn(m[2]), m[2]])
   const vz = hz.map(x => x[0]), ve = he.map(x => x[0])
   if (vz.join(',') !== ve.join(',')) fail(c20Name, '版本序列不一致 zh=' + vz.join(',') + ' en=' + ve.join(',') + '（须同序才可比态；序列本体由 C4 把守）')
   else {
@@ -460,6 +474,11 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
       const [v, z] = hz[i]
       const [, e] = he[i]  // P3 修：e 取第二元素（原逗号声明取到整数组）
       if (z !== e) bad.push(v + ' 状态不同: zh=' + (z === 'unspecified' ? '(未声明)' : z) + ' en=' + (e === 'unspecified' ? '(undeclared)' : e) + '——一侧改了另一侧没跟')
+      // P3-A fail-closed：词表外状态位词（两侧同改非法词也必红，不再同态装绿）
+      const badZ = scanStatus(hz[i][2], ZH_WORDS)
+      const badE = scanStatus(he[i][2], EN_WORDS)
+      if (badZ.length) bad.push(v + ' 词表外状态位词(zh): ' + JSON.stringify(badZ) + '（fail-closed：状态位词必须用词表或登记扩展注）')
+      if (badE.length) bad.push(v + ' 词表外状态位词(en): ' + JSON.stringify(badE) + '（fail-closed：状态位词必须用词表或登记扩展注）')
     }
     // G-P3-c：互指双向句（互指链接 + 状态词声明句，两侧必须都在——判据与文档互相锚定）
     const zhText = read('CHANGELOG.md'), enText = read('CHANGELOG.en.md')
