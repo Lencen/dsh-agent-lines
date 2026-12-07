@@ -4,6 +4,10 @@
 
 > 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。
 
+## 0.15.2 (2026-12-07，待发布)
+
+- G12 急缓插队（默认关闭，D1013）：`priority.enabled=false` 默认时 claim 仍单键 FIFO（与 0.15.1 逐字节一致）；显式开启后双键排序（prio 三档 INTERRUPT|PRIORITY|NORMAL 与平台同词表）+ 配额降级（`urgent_throttled`）+ 超龄插队一次（`starvation_jump`）+ 连续窗口去重报警；`prio` 列 additive 迁移（SCHEMA_VERSION 16，NULL=NORMAL 不回填）；PROTOCOL/KNOWN_ISSUES 声明同批变更（G12-g 中英互锁）。
+
 ## 0.15.1（2026-12-02）
 
 > **本版定位（用户 2026-12-01 21:2x 拍板）**：**功能版本** —— 判据缺陷修复 **+ 后续要做的功能**，两件合在一个版本发。

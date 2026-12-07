@@ -34,7 +34,7 @@
 | G9 | 团队结构不是文件产物 | 团队靠对话现场生成，不可复现、不可 review、不可迁移 | 0.10.0 评估（`team.yaml`，须守 I5：只校验不拦截） |
 | G10 | 真实上下文使用率不可得 | 只有活跃度代理（turns/steps/lastActivityAt），DSH 未暴露每 Session 的窗口占用；不伪造百分比 | **阻塞**：等 DSH 上游；0.9.0 能力探测命中即显示 |
 | G11 | 部分关闭：快照已带 `schemaVersion` + `protocolVersion` 且字段只增不改（0.9.0 F7）；**只读状态 API 仍未提供** | 外部仍需读快照文件 | 0.10.0 评估只读状态接口 |
-| G12 | 消息优先级（插队）不支持 | 队列按时间顺序；P0 指令不能插队 | **不排期**：与 at-least-once + ack 顺序语义冲突，需先设计再谈 |
+| G12 | ✅ 已在 **0.15.2** 关闭：消息优先级（插队）在 `priority.enabled` 之后交付（默认关） | 默认仍按时间顺序（与 0.15.1 逐字节一致）；显式开启后急件/超龄件可越序、普通件饥饿有界（门禁 G12-a..g 两态判据+反向） | 0.15.2（B2，D1013：默认关；PROTOCOL 中英顺序句同批变更） |
 | G13 | 线分组/子团队标签不支持 | 现有部门视图只表达"层级"，不表达"生产组/质检组"这类横切分组 | 0.10.0 评估 |
 | G14 | ✅ 已在 **0.8.1** 关闭：发布包不自带回测/门禁脚本 | 0.8.0 的 `files` 未含 `scripts/`，包内无法自跑 business-smoke/两个门禁 | 0.8.1 已把 `scripts` 纳入 `files` |
 | G15 | ✅ 已在 **0.15.0** 关闭：`line_wake` 不判 live（假唤醒）/ `line_send` 不判目标 live（静默 queued） | 会话没在跑时，`line_wake` 返回 `already:true` 且什么都不做；`line_send` 仍返回 `queued` 但消息永远不被处理 —— 实测造成 **21.4 小时**流水线静默停滞 | 0.15.0 已关闭：`line_wake` 三态（`resumed`/`needsRestart`/`none`）+ `line_send` 投递三态（`pending`/`deferred`/`refused`）+ `line_list` 派生 `stalled`/`health`；取证见 `docs/FIELD-REPORT-0.14.2-ISSUES.md` |

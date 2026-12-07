@@ -6,7 +6,7 @@ English | [中文](README.md)
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> Current release: v0.15.1 (2026-12-02; fallback v0.15.0) — 0.15.1 = three visible changes (see a stuck turn / no waiting out a busy peer / no wasted heartbeats) + 13 internal criteria fixes, see CHANGELOG; fallback v0.15.0 (wake/restart/delivery three-state + mechanism ledger shipped with the package + baseline ratchet).
+> Current release: v0.15.2 (2026-12-07; fallback v0.15.1) — 0.15.2 = G12 urgent priority (default off, D1013; explicit priority.enabled; when disabled the behavior is byte-identical to 0.15.1); see CHANGELOG; fallback v0.15.1 (see a stuck turn / no waiting out a busy peer / no wasted heartbeats + 13 internal criteria fixes).
 
 > **Known issue (0.15.1)**: DSH 0.2.2-rc.5 removed the agentTeams `tryMembership` / `listMembers` APIs, so the team board and metrics are unavailable there (`line_team_board` returns `available:false`; the snapshot stops updating). Fixed in 0.15.2 (P0, ledger D992); workaround: rebuild `team-board.json` from `team_task_list` results. Market L5 verification covers up to 0.14.2 (2026-11-25); 0.15.1 is pending re-verification.
 
@@ -196,6 +196,10 @@ Full text (invariants I1–I7, the five tradeoffs and what they cost, non-goals,
 Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md).
 
 ## What each version adds (business scenarios)
+
+### 0.15.2
+
+- **G12 urgent priority (default off, D1013)**: `priority.enabled` controls claim ordering - default `false` stays byte-identical to 0.15.1 (single-key FIFO); enabled lets urgent (INTERRUPT/PRIORITY) and aged normal messages jump ahead while quotas and the at-most-once aged jump keep normal starvation bounded. The `prio` column lands via the SCHEMA_VERSION 16 additive migration (NULL=NORMAL, no backfill); unknown inbound values fall back to NORMAL with the platform-aligned three-tier vocabulary.
 
 ### 0.15.1: see a stuck turn, no waiting out a busy peer, no wasted heartbeats (released 2026-12-02)
 
@@ -719,7 +723,7 @@ This is transport-level protection. It does not guarantee that two agents will n
 
 ## Status
 
-Current release `0.15.1` (2026-12-02; fallback `0.15.0`) (maintenance phase). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
+Current release `0.15.2` (2026-12-07; fallback `0.15.1`) (maintenance phase). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
 
 ## Credits
 

@@ -6,7 +6,7 @@
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前发布：v0.15.1（2026-12-02；回退位 v0.15.0）——0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG；回退位 v0.15.0（叫醒/重启/投递三态 + 机制台账随包 + 基线棘轮）。
+> 当前发布：v0.15.2（2026-12-07；回退位 v0.15.1）——0.15.2 = G12 急缓插队（默认关闭，D1013；priority.enabled 显式开启；未开启与 0.15.1 行为逐字节一致）；详见 CHANGELOG；回退位 v0.15.1（卡死可见 / 对方忙时不再白等 / 心跳不再白写 + 13 条判据缺陷修复）。
 
 > **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
 
@@ -197,6 +197,10 @@ L1 管理线会话（用户只说目标）
 已知会坏的地方与待修缺口：[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 
 ## 版本能力与业务场景
+
+### 0.15.2
+
+- **G12 急缓插队（默认关闭，D1013）**：`priority.enabled` 控制取件顺序——默认 `false` 时与 0.15.1 行为逐字节一致（单键 FIFO）；开启后急件（INTERRUPT/PRIORITY）与超龄普通件可越序，配额与超龄插队上限保证普通件饥饿有界。`prio` 列随 SCHEMA_VERSION 16 additive 迁移（NULL=NORMAL 不回填），入站未知值兜底 NORMAL，词表与平台三档同源。
 
 ### 0.15.1：卡死能看见、对方忙时不再白等、心跳不再白写（已发布 2026-12-02）
 
@@ -463,6 +467,11 @@ L1 管理线会话（用户只说目标）
     createFrom: manager-line
     maxLines: 16
     childPreset: standard
+    priority:            # G12 急缓插队（0.15.2，默认关闭，D1013）
+      enabled: false      # true 时 claim 双键排序（急件/超龄件可越序；false 与 0.15.1 行为一致）
+      urgentWindowMs: 60000
+      urgentMaxRatio: 0.2
+      starvationMs: 1800000
     lines:
       - label: manager-line
         sessionId: session-lines-manager
@@ -729,7 +738,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.1`（2026-12-02；回退位 `0.15.0`）（维护期）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.15.2`（2026-12-07；回退位 `0.15.1`）（维护期）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 

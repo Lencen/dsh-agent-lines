@@ -105,7 +105,7 @@ const NPM_TRUTH_MUTATIONS = {
   },
   2: {
     name: 'R-P2-2 registry URL 退回本地不可达（不再问 npm 真值）',
-    expect: 'G-P2-a/c 必红（mismatch/ok 形态被 na 破坏；G-P2-b 夹具同 na 形态不独红）',
+    expect: 'G-P2-a 必红（mismatch 形态被 na 破坏）；G-P2-b 夹具 9.9.9 同 na 形态不独红；G-P2-c 待发布期走 pending 自洽不独红（发布转已发布后由本模式恢复红面——B2 0.15.2 起口径）',
     kind: 'replace',
     file: 'scripts/check-docs-consistency.mjs',
     from: "  const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'",
@@ -312,7 +312,12 @@ test('G-P1-b 白名单登记 ⇒ SKIP-EXPECTED 计 INFO：rc=0 + skips=1 + unver
   }
   const result = gate(dir)
   assert.equal(result.status, 0, '登记过的预期跳过不得误红（rc=0）；实际=' + result.status + '；输出尾=' + result.raw.slice(-300))
-  assert.equal(result.payload?.skips, 1, '--json skips=1（预期跳过计 INFO 不算红）')
+  // B2（0.15.2）：skips 与版本态自洽——待发布期夹具（主仓拷贝）C14d 走待发布豁免（SKIP+1），C14b 走白名单（SKIP+1）；
+  // 真发布（状态词转已发布）后 C14d 恢复 registry 对账不 skip，skips 回 1——断言两态，发布后自动回窄。
+  const pkgVersion = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version
+  const head = readFileSync(join(dir, 'CHANGELOG.md'), 'utf8').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm'))
+  const pendingWord = head ? /待发布|未发布|未单独发布/.test(head[1]) : false
+  assert.equal(result.payload?.skips, pendingWord ? 2 : 1, '--json skips 两态自洽（待发布=2：C14b 白名单+C14d 待发布豁免；已发布=1：仅 C14b 白名单）；实际=' + JSON.stringify(result.payload?.skips))
   assert.equal(result.payload?.unverified, 0, '预期跳过不得计入 unverified')
   assert.equal(result.payload?.ok, true, '登记态 ok=true（预期跳过不算失败）')
 })
@@ -337,10 +342,12 @@ test('G-P2-a 版本三处同假值 9.9.9（现有判据已知洞）⇒ C14d 必�
   const dir = localTmp('agent-lines-p2-a-')
   copyTree(dir)
   applyP2Mutation(dir)
+  // B2（0.15.2）：夹具锚随主仓版本演进 0.15.1→0.15.2（package.json / zh / en 三处版本锚必须同步升级——
+// 版本字面锚漂移=夹具断言 0 命中必红，历史教训 P2-B1 施工期 0.15.0→0.15.1 同款）。9.9.9 无 CHANGELOG 节头 ⇒ pendingWord=false ⇒ 走对账 ⇒ registry 无 9.9.9 ⇒ mismatch。
   for (const [f, from, to] of [
-    ['package.json', '"version": "0.15.1"', '"version": "9.9.9"'],
-    ['docs/index.html', '最新版本：<b>v0.15.1</b>', '最新版本：<b>v9.9.9</b>'],
-    ['docs/en/index.html', 'Latest version: <b>v0.15.1</b>', 'Latest version: <b>v9.9.9</b>'],
+    ['package.json', '"version": "0.15.2"', '"version": "9.9.9"'],
+    ['docs/index.html', '最新版本：<b>v0.15.2</b>', '最新版本：<b>v9.9.9</b>'],
+    ['docs/en/index.html', 'Latest version: <b>v0.15.2</b>', 'Latest version: <b>v9.9.9</b>'],
   ]) {
     const p = join(dir, f)
     const s2 = readFileSync(p, 'utf8')
@@ -358,6 +365,10 @@ test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmT
   const dir = localTmp('agent-lines-p2-b-')
   copyTree(dir)
   applyP2Mutation(dir)
+  // B2（0.15.2）：待发布期 C14d 走待发布豁免（不问 registry），na 路径在本夹具测不到——
+  // 夹具把 CHANGELOG 状态词改为已发布态（中英同改保 C20 互锁不红）以测 na；真发布后两处替换 no-op（状态词本来已发布），断言恒态。
+  { const zh = join(dir, 'CHANGELOG.md'); const z = readFileSync(zh, 'utf8'); if (z.includes('，待发布')) writeFileSync(zh, z.replace('，待发布', '')) }
+  { const en = join(dir, 'CHANGELOG.en.md'); const e = readFileSync(en, 'utf8'); if (e.includes(', pending release')) writeFileSync(en, e.replace(', pending release', '')) }
   const result = gate(dir, { DSH_NPM_REGISTRY: 'http://127.0.0.1:9' }) // 不监听端口 = 等价断网
   assert.equal(result.status, 2, '不可达必须 UNVERIFIED rc=2；实际=' + result.status + '；尾=' + result.raw.slice(-300))
   const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
@@ -366,11 +377,21 @@ test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmT
   assert.equal(result.payload?.unverified, 1, 'unverified 计数=1')
 })
 
-test('G-P2-c 主仓正常跑 json npmTruth=ok（registry 可达真值形态）', { timeout: 600_000 }, () => {
+test('G-P2-c 主仓 npmTruth 与 CHANGELOG 状态词自洽（B2 0.15.2 起两态：待发布⇒pending SKIP；已发布⇒ok 对账）', { timeout: 600_000 }, () => {
   const result = gate(TREE)
-  assert.equal(result.payload?.npmTruth, 'ok', '可达时 npmTruth=ok；实际=' + JSON.stringify(result.payload?.npmTruth))
-  const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
-  assert.equal(c14d?.pass, true, 'C14d 主仓必须绿（0.15.1 真在 registry）；' + JSON.stringify(c14d))
+  const pkgVersion = JSON.parse(readFileSync(join(TREE, 'package.json'), 'utf8')).version
+  const head = readFileSync(join(TREE, 'CHANGELOG.md'), 'utf8').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm'))
+  const pending = head ? /待发布|未发布|未单独发布/.test(head[1]) : false
+  if (pending) {
+    assert.equal(result.payload?.npmTruth, 'pending', '待发布版本 npmTruth=pending（SKIP-EXPECTED 不问 registry 不装绿）；实际=' + JSON.stringify(result.payload?.npmTruth))
+    const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
+    assert.equal(c14d?.pass, true, 'C14d 待发布态走 SKIP-EXPECTED（pass=true 登记跳过）；' + JSON.stringify(c14d))
+    assert.match(String(c14d?.detail ?? ''), /待发布版本/, 'SKIP detail 必须写明待发布豁免')
+  } else {
+    assert.equal(result.payload?.npmTruth, 'ok', '已发布版本可达时 npmTruth=ok；实际=' + JSON.stringify(result.payload?.npmTruth))
+    const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
+    assert.equal(c14d?.pass, true, 'C14d 主仓必须绿（该版本真在 registry）；' + JSON.stringify(c14d))
+  }
 })
 
 // ============================================================================

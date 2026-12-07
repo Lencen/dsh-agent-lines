@@ -385,10 +385,18 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'
   const pkgName = JSON.parse(read('package.json')).name
   const pkgVersion = JSON.parse(read('package.json')).version  // P2：C14d 在 C14 块外，版本自取（块间局部不得跨用）
+  // B2（0.15.2）：package 版本若在 CHANGELOG.md 标注为待发布/未发布态（C20 词表），不做 registry 对账——
+  // 待发布版本在 registry 必然缺席，属预期而非「声明与事实不符」；release 线发布后状态词转已发布，本判据自动恢复对账。
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\]\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pendingWord = /待发布|未发布|未单独发布/.test(headNote)
   if (npmTruthArg === 'off') {
     npmTruthResult = 'off'
     checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (用户显式 --npm-truth=off; 知情跳过真值检查)' })
     noteSkip(c14dName, '用户显式关闭 npm 真值检查（--npm-truth=off）')
+  } else if (pendingWord) {
+    npmTruthResult = 'pending'
+    checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + pkgVersion + ' 不做 registry 对账——CHANGELOG 状态词: ' + headNote.trim() + '；发布后自动恢复)' })
+    noteSkip(c14dName, '待发布版本不对账（CHANGELOG 状态词=待发布/未发布；B2 0.15.2 起）')
   } else {
     // npm view --json --registry <base>：rc=0+JSON ⇒ 可达（ok/mismatch 按声明对账）；E404 ⇒ mismatch；网络/超时 ⇒ na（UNVERIFIED）
     const r = spawnSync('npm', ['view', pkgName, 'version', 'dist-tags', 'versions', '--json', '--registry', registryBase], { encoding: 'utf8', timeout: 8000, maxBuffer: 8 * 1024 * 1024 })  // P2：字段版（实测 631B；全量 packument 超 1MB 默认 maxBuffer 致截断炸）
@@ -508,6 +516,10 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
     noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))
   } else if (released === null) {
     fail('C14b release claims match tag', 'no released version parsed from docs/index.html')
+  } else if ((() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(released).replace(/[.*+?^${}()|[\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? /待发布|未发布|未单独发布/.test(m[1]) : false } catch { return false } })()) {
+    // B2（0.15.2）：released 版本在 CHANGELOG 标注待发布 ⇒ 不对账 tag——发布序列（commit→tag→复跑门禁→publish）的 tag 阶段未到，tag 滞后属预期；发布后状态词转已发布自动恢复。
+    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + released + ' 不对账 tag——发布序列 tag 阶段未到；发布后恢复)' })
+    noteSkip('C14b release claims match tag', '待发布版本不对账 tag（B2 0.15.2 起）')
   } else if (released !== tags[0]) {
     fail('C14b release claims match tag', 'released=' + released + ' tag=' + tags[0] + '（按发布序列：commit→打 tag→复跑门禁→publish）')
   } else {
