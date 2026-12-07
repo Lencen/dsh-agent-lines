@@ -520,12 +520,17 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
       // B2（2026-12-07）：0.15.0 包镜像的 CHANGELOG 头仍写「待发布」，而 README 已声明「当前发布 0.15.0」——
       // 新 C15 口径会把这个自相矛盾判红。镜像代表**已发布的 0.15.0 包**，故把头部状态词规整为「已发布」
       //（与 README 一致）；这是修夹具陈旧态，不是放宽判据。
-      assert.equal(txt.split('## 0.15.0 (2026-12-01，待发布)').length - 1, 1, '导出树 zh 0.15.0 头锚唯一（待发布态）')
-      txt = txt.replace('## 0.15.0 (2026-12-01，待发布)', '## 0.15.0 (2026-12-01，已发布)')
+      // 幂等：镜像可能已是任一态（本用例会重复跑；全链里其他用例共用同一镜像）——只要求「恰为两态之一」再规整
+      const z0 = '## 0.15.0 (2026-12-01，待发布)'
+      const z1 = '## 0.15.0 (2026-12-01，已发布)'
+      assert.equal(txt.split(z0).length + txt.split(z1).length - 2, 1, '导出树 zh 0.15.0 头必须恰为「待发布/已发布」之一（幂等锚）')
+      txt = txt.replace(z0, z1)
     }
     if (f === 'CHANGELOG.en.md') {
-      assert.equal(txt.split('## 0.15.0 (2026-12-01, pending release)').length - 1, 1, '导出树 en 0.15.0 头锚唯一（pending 态）')
-      txt = txt.replace('## 0.15.0 (2026-12-01, pending release)', '## 0.15.0 (2026-12-01, released)')
+      const e0 = '## 0.15.0 (2026-12-01, pending release)'
+      const e1 = '## 0.15.0 (2026-12-01, released)'
+      assert.equal(txt.split(e0).length + txt.split(e1).length - 2, 1, '导出树 en 0.15.0 头必须恰为 pending/released 之一（幂等锚）')
+      txt = txt.replace(e0, e1)
     }
     if (!txt.includes('state words') && !txt.includes('状态词逐版本一致')) {
       const nl = txt.indexOf(String.fromCharCode(10))  // 头部首行后插声明句（indexOf 法，无 split 陷阱）
