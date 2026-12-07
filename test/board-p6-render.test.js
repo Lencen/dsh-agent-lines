@@ -110,7 +110,9 @@ test('P6R-1 渲染层（示例态）：无工作流 ⇒ 区文本无百分比、
   assert.match(obs.text, /示例|未采集/, '示例态必须显式标注示例或未采集；实际=' + obs.text)
   assert.doesNotMatch(obs.text, /%/, '示例态渲染文本不得出现百分比符号；实际=' + obs.text)
   assert.doesNotMatch(obs.text, /null/i, '示例态渲染文本不得出现 null；实际=' + obs.text)
-  assert.equal(obs.progressText, '未采集', '进度数字位必须是「未采集」；实际=' + obs.progressText)
+  // P6 机检口径（E1.5）：进度位不得是裸「未采集」，必须是 BD2Gap 机检节点（「未采集 · D5：原因 · 补法」），所以断言「含未采集」而非「等于未采集」
+  assert.match(obs.progressText, /未采集/, '进度数字位必须是未采集（机检节点形态）；实际=' + obs.progressText)
+  assert.match(obs.progressText, /D5：/, '进度位必须带 D 编号（禁裸未采集，E1.5 口径）；实际=' + obs.progressText)
   assert.equal(obs.hasValueAttr, false, '示例态 progress 不得带 value 属性（不定态）；实际=' + obs.barHtml)
 })
 

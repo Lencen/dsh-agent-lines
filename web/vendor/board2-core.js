@@ -71,7 +71,7 @@
     // P6 追加（B2 2026-12-07）：示例态绝不渲染百分比——synthetic 分支不输出 pct（progress 无 value 即不定态，文本显式「未采集」），
     // 修前本行无条件拼 value="null" 与「null%」，与 P6「示例数字不得冒充真实百分比」冲突。
     var progressHtml = synthetic
-      ? '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" max="100" aria-label="工作流进度 未采集"></progress><b class="num">未采集</b></span>'  // SYNTHETIC_NO_PCT
+      ? '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" max="100" aria-label="工作流进度 未采集"></progress><b class="num">' + window.BD2Gap.auto('D5', '进度', {}) + '</b></span>'  // SYNTHETIC_NO_PCT
       : '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" value="' + pct + '" max="100" aria-label="工作流进度 ' + pct + '%"></progress><b class="num">' + pct + '%</b></span>'
     var head = '<div class="bd-wf-head">' + (synthetic ? '<span class="bd-wf-progress-text">阶段 示例（不计进度）</span>' : '<span class="bd-wf-progress-text">阶段 ' + doneCount + '/' + stages.length + '</span>') +
       '<span class="bd-wf-cur">当前：' + esc(cur || window.BD2Gap.reason('D8')) + '</span>' +
