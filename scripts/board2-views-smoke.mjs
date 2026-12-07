@@ -99,6 +99,16 @@ check('V41 工作流示例态不渲染伪造百分比（synthetic 分支无 pct�
   const realLines = lines.filter(function (ln) { return /pct \+ '%<\/b>/.test(ln) && ln.indexOf('SYNTHETIC_NO_PCT') < 0 })
   return realLines.length >= 1
 })())
+
+// G12（B2 0.15.2 D1013）：看板「两个数」——队列急件数 / 普通超龄数；未采集必须显式（同 P1 词表），禁 0 兜底。
+check('V42 看板两个数（急件/超龄）接线且未采集显式', (function () {
+  const coreOk = /priorityQueue/.test(core) && /ovKpi\('队列急件'/.test(core) && /ovKpi\('普通超龄'/.test(core)
+  const naOk = /pq && pq\.available && typeof pq\.urgent === 'number'/.test(core) && /BD2Gap\.reason\('D5'\)/.test(core)
+  const serverSrc = read('lib/board-server.js')
+  const serverOk = /priorityQueue/.test(serverSrc) && /prio IN \('INTERRUPT', 'PRIORITY'\)/.test(serverSrc)
+  const zeroFallback = /(urgent|overAge)[^\n]*\|\| 0/.test(core)
+  return coreOk && naOk && serverOk && !zeroFallback
+})())
 // P6 追加（B2 2026-12-07）：failures/打印**必须**在全部 check 之后——修前此处提前算 failures，导致 P6a/b/c 三条
 // 既不参与退出码也不被打印（判据永远绿=等于没有）。现移到文件末尾统一结算与打印。
 // P6（B1 2026-12-06）：空表不算全绿——V30/V31/V32 三条（ratio/pct 不许 0 装数；示例合成不计数；全仓 0 兜底命中必须逐条登记）

@@ -277,3 +277,54 @@ test('0.11.3 board reads team-root sidecar when --team-root is absent', async ()
     assert.equal(payload.teamName, dir.split('/').pop())
   } finally { await new Promise(resolve => started.server.close(resolve)); rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('board server /api/live 两个数（G12 看板面）：队列急件数 / 普通超龄数，且旧库无 prio 列 ⇒ available=false 两数 null（未采集不装 0）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-lines-board-prio-'))
+  const dbPath = join(dir, 'lines.db')
+  const store = new LineStore(dbPath)
+  store.acquire({ agentId: 'agent-demo', line: 'manager', sessionId: 's-m', instanceId: 'i-m', ttlMs: 600000 })
+  store.acquire({ agentId: 'agent-demo', line: 'writer', sessionId: 's-w', instanceId: 'i-w', ttlMs: 600000 })
+  const now = Date.now()
+  store.send({ agentId: 'agent-demo', fromLine: 'manager', to: 'writer', text: '急件一', prio: 'INTERRUPT', now })
+  store.send({ agentId: 'agent-demo', fromLine: 'manager', to: 'writer', text: '急件二', prio: 'PRIORITY', now: now + 1 })
+  store.send({ agentId: 'agent-demo', fromLine: 'manager', to: 'writer', text: '普通新件', now: now + 2 })
+  // 普通超龄件：直接改 created_at 造超龄（只读视图按阈值判龄，不看 claim 侧事件）
+  const aged = store.send({ agentId: 'agent-demo', fromLine: 'manager', to: 'writer', text: '普通超龄件', now: now + 3 })
+  store.db.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(now - 1800000 - 60000, aged.id)
+  store.close()
+  const { server, url } = await startBoardServer({ dir, dbPath, host: '127.0.0.1', port: 0 })
+  try {
+    const payload = await (await fetch(new URL('/api/live', url))).json()
+    assert.ok(payload.priorityQueue, '/api/live 必须带 priorityQueue（看板两个数的数据源）')
+    assert.equal(payload.priorityQueue.available, true, 'prio 列存在 ⇒ available=true')
+    assert.equal(payload.priorityQueue.urgent, 2, '队列急件数必须=2（INTERRUPT+PRIORITY 且 queued）；实际=' + JSON.stringify(payload.priorityQueue))
+    assert.equal(payload.priorityQueue.overAge, 1, '普通超龄数必须=1；实际=' + JSON.stringify(payload.priorityQueue))
+    assert.equal(typeof payload.priorityQueue.windowMs, 'number', '必须带超龄阈值 windowMs（口径可查）')
+    // 旧库形态：删 prio 列所在的表 → 用只读连接看不到列时 available=false（用 PRAGMA 模拟不了删列，改测「无 messages 表」等价缺列路径）
+    const dir2 = mkdtempSync(join(tmpdir(), 'agent-lines-board-prio-old-'))
+    const dbPath2 = join(dir2, 'lines.db')
+    const s2 = new LineStore(dbPath2)
+    s2.acquire({ agentId: 'agent-demo', line: 'manager', sessionId: 's-m', instanceId: 'i-m', ttlMs: 600000 })
+    s2.close()
+    // 造 0.15.1 形态：把 prio 列从表里去掉（SQLite 3.35+ 支持 DROP COLUMN）
+    const { DatabaseSync } = await import('node:sqlite')
+    const raw = new DatabaseSync(dbPath2)
+    raw.exec('PRAGMA user_version = 16')
+    raw.exec('DROP INDEX IF EXISTS messages_prio_created')  // 列上还有索引时 DROP COLUMN 会报错
+    raw.exec('ALTER TABLE messages DROP COLUMN prio')
+    raw.close()
+    const started2 = await startBoardServer({ dir: dir2, dbPath: dbPath2, host: '127.0.0.1', port: 0 })
+    try {
+      const p2 = await (await fetch(new URL('/api/live', started2.url))).json()
+      assert.equal(p2.priorityQueue.available, false, '无 prio 列 ⇒ available=false（不得假装有数）')
+      assert.equal(p2.priorityQueue.urgent, null, '无 prio 列 ⇒ 急件数 null（未采集，禁 0 兜底）')
+      assert.equal(p2.priorityQueue.overAge, null, '无 prio 列 ⇒ 超龄数 null（未采集，禁 0 兜底）')
+    } finally {
+      await new Promise(resolve => started2.server.close(resolve))
+      rmSync(dir2, { recursive: true, force: true })
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

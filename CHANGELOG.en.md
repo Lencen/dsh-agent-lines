@@ -6,7 +6,7 @@ English | [中文](CHANGELOG.md)
 
 ## 0.15.2 (2026-12-07, pending release)
 
-- G12 urgent priority (default off, D1013): with `priority.enabled=false` (default) claim stays single-key FIFO (byte-identical to 0.15.1); when explicitly enabled: two-key ordering (prio tiers INTERRUPT|PRIORITY|NORMAL aligned with the platform), quota degradation (`urgent_throttled`), at-most-once aged jump (`starvation_jump`), and deduplicated consecutive-window alarms; additive `prio` column migration (SCHEMA_VERSION 16, NULL=NORMAL, no backfill); PROTOCOL/KNOWN_ISSUES declarations changed in the same batch (G12-g bilingual lock).
+- G12 urgent priority (default off, D1013): with `priority.enabled=false` (default) claim stays single-key FIFO (byte-identical to 0.15.1); when explicitly enabled: two-key ordering (prio tiers INTERRUPT|PRIORITY|NORMAL aligned with the platform), quota degradation (`urgent_throttled`), at-most-once aged jump (`starvation_jump`), and deduplicated consecutive-window alarms; additive `prio` column migration (SCHEMA_VERSION 16, NULL=NORMAL, no backfill); the board also grows the two numbers (queued urgent / over-age normal, with an explicit "not collected" state on pre-prio databases); PROTOCOL/KNOWN_ISSUES declarations changed in the same batch (G12-g bilingual lock).
 
 ## 0.15.1 (2026-12-02)
 

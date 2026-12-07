@@ -179,6 +179,14 @@
         ovKpi('L2 线任务', tasks == null ? ovNa() : String(tasks), '任务数（distinct taskRef）· 消息 ' + (msgs == null ? window.BD2Gap.reason('D8') : msgs + ' 条')) +
         ovKpi('L3 拆分任务', ovNa(), '官方 team-board.tasks 计数 · 无快照时' + window.BD2Gap.reason('D8') + '（KNOWN_ISSUES D5）') +
         ovKpi('异常 · 阻塞', alerts.byState ? String(alerts.list.length) : ovNa(), alerts.byState ? (alerts.list.length ? 'failed/blocked/expired + 线状态非 online' : '暂无异常') : 'lineTasks.byState 不可得')
+        + (function () {  // G12（B2 0.15.2 D1013）：看板两个数——队列急件数 / 普通超龄数；未采集一律显式，禁 0 兜底
+          var pq = (data && data.priorityQueue) || null
+          var na = window.BD2Gap.reason('D5')
+          var urgent = pq && pq.available && typeof pq.urgent === 'number' ? String(pq.urgent) : na
+          var over = pq && pq.available && typeof pq.overAge === 'number' ? String(pq.overAge) : na
+          var hint = pq && pq.available ? ('priority.enabled=' + (pq.enabled ? 'true' : 'false') + ' · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟') : 'prio 列未采集（0.15.1 及更早的库）'
+          return ovKpi('队列急件', urgent, 'queued 且 prio=INTERRUPT/PRIORITY · ' + hint) + ovKpi('普通超龄', over, 'queued 且 prio=NORMAL 且等待超阈值 · ' + hint)
+        })()
     }
 
     if (linesEl) {
