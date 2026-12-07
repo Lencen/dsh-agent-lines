@@ -574,3 +574,63 @@ test('P4-3 反向：纯函数改回「待发布一律 pending」⇒ P4-1 的 mis
   assert.equal(v.result, 'pending', '反向：守门被删后必须落回 pending（否则反向不成立）；实际=' + JSON.stringify(v))
   assert.throws(() => assert.equal(v.result, 'mismatch', '正向断言：必须判 mismatch'), /必须判 mismatch/, '反向：正向的 mismatch 断言必须真的抛错（守门删除即被咬住）')
 })
+
+// ============================================================================
+// P5（B2 2026-12-07 三）：本轮放宽/新增的三条口径必须各配反向——放宽判据没有反向对=假绿家族。
+//   R-C15 待发布期把「当前发布」写成错误的上一个版本 ⇒ C15 必红；
+//   R-C7  在非紧邻待发布版本号的行写裸「待发布」 ⇒ C7 必红；
+//   R-C21 删 expected-skips 任一条（C14d）⇒ C21 必红（同时 C14d 落 UNVERIFIED）。
+// 三条都真跑门禁子进程并断言 FAIL 明细与红原文，不只给绿面。
+// ============================================================================
+
+test('R-C15 待发布期「当前发布」写错上一个已发布版本 ⇒ C15 必红（放宽带得出反例）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-r-c15-')
+  copyTree(dir)
+  const zh = join(dir, 'README.md')
+  const before = readFileSync(zh, 'utf8')
+  assert.equal(before.split('当前发布：v0.15.1').length - 1, 1, 'R-C15 锚必须唯一命中 README.md')
+  writeFileSync(zh, before.replace('当前发布：v0.15.1', '当前发布：v0.15.0'))  // 故意写错上一个已发布版本
+  const result = gate(dir)
+  const c15 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C15'))
+  assert.equal(c15?.pass, false, 'R-C15：C15 必红；实际=' + JSON.stringify(c15))
+  assert.match(String(c15?.detail ?? ''), /README\.md: 0\.15\.0（expect 0\.15\.1/, 'R-C15：必须点名「写的是 0.15.0、应为 0.15.1」；实际=' + JSON.stringify(c15?.detail))
+  console.log('R-C15 红原文: ' + String(c15?.detail))
+})
+
+test('R-C7 非紧邻待发布版本号的行写裸「待发布」⇒ C7 必红（收窄后仍能咬陈旧标记）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-r-c7-')
+  copyTree(dir)
+  const doc = join(dir, 'docs', 'ARCHITECTURE.md')
+  const before = readFileSync(doc, 'utf8')
+  // 追加一行「裸待发布」：不带任何版本号 ⇒ 不满足「紧邻待发布版本」限定
+  writeFileSync(doc, before + '\n- 状态：待发布（这一行故意不带版本号，验 C7 收窄后仍咬）\n')
+  const result = gate(dir)
+  const c7 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C7'))
+  assert.equal(c7?.pass, false, 'R-C7：C7 必红；实际=' + JSON.stringify(c7))
+  assert.match(String(c7?.detail ?? ''), /非法「待发布」/, 'R-C7：必须点名非法用法；实际=' + JSON.stringify(c7?.detail))
+  console.log('R-C7 红原文: ' + String(c7?.detail))
+})
+
+test('R-C21 删 expected-skips 任一条（C14d）⇒ C21 必红 + C14d 落 UNVERIFIED（正反各一）', { timeout: 600_000 }, () => {
+  // 正：主仓 C21 必须绿（且点名 C14d+C14b）
+  const base = gate(TREE)
+  const c21ok = (base.payload?.checks ?? []).find((c) => String(c.name).includes('C21'))
+  assert.equal(c21ok?.pass, true, 'R-C21 正：主仓 C21 必须绿；实际=' + JSON.stringify(c21ok))
+  assert.match(String(c21ok?.name ?? '') + ' ' + String(c21ok?.detail ?? ''), /C14d \+ C14b/, 'R-C21 正：必须点名两条登记（ok() 把文案放 name）；实际=' + JSON.stringify(c21ok))
+  // 反：副本里删掉 C14d 登记 ⇒ C21 必红，且 C14d 不再 SKIP-EXPECTED 而是 UNVERIFIED
+  const dir = localTmp('agent-lines-r-c21-')
+  copyTree(dir)
+  const wl = join(dir, 'criteria', 'expected-skips.json')
+  const doc = JSON.parse(readFileSync(wl, 'utf8'))
+  const kept = doc.skips.filter((s) => !(String(s.check).includes('C14d') && s.missing === '待发布版本'))
+  assert.equal(kept.length, doc.skips.length - 1, 'R-C21 反：必须恰好删掉 C14d 一条')
+  writeFileSync(wl, JSON.stringify({ ...doc, skips: kept }, null, 2))
+  const result = gate(dir)
+  const c21 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C21'))
+  assert.equal(c21?.pass, false, 'R-C21 反：C21 必红；实际=' + JSON.stringify(c21))
+  assert.match(String(c21?.detail ?? ''), /C14d/, 'R-C21 反：必须点名缺的是 C14d；实际=' + JSON.stringify(c21?.detail))
+  const c14d = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C14d'))
+  assert.match(String(c14d?.detail ?? ''), /UNVERIFIED \(缺对象:白名单登记/, 'R-C21 反：C14d 必须落 UNVERIFIED（不装绿）；实际=' + JSON.stringify(c14d?.detail))
+  console.log('R-C21 红原文: ' + String(c21?.detail))
+  console.log('R-C21 C14d 态: ' + String(c14d?.detail))
+})
