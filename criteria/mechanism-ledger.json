@@ -879,6 +879,39 @@
         "CHANGELOG.md"
       ],
       "reverse": []
+    },
+    {
+      "id": "m-skills-archive",
+      "name": "团队技能归档读取（G9″）",
+      "contract": "skills/<topic>.md 只读解析；status ∈ ok|dir-missing|empty|read-error；空集与缺节 collected=false（未采集，禁 0 条全绿）",
+      "criteria": [
+        "test/w14-skills-archive.test.js"
+      ],
+      "observability": [
+        "loadSkillArchive",
+        "dir-missing",
+        "collected",
+        "missing"
+      ],
+      "boundaries": [
+        "目录缺失",
+        "空目录",
+        "读取失败",
+        "无 teamRoot"
+      ],
+      "fallback": "缺节/空集一律看板显示「未采集」机检节点，不编造数量",
+      "docs": [
+        "docs/TEAM-WORKSPACE.md",
+        "schema/team-skills.v0_1.json"
+      ],
+      "reverse": [
+        {
+          "case": "R-G9 空目录映射成 [] 且判 PASS -> 实测 G-G9-c 必红（其余三条仍绿）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G9-SKILLS.md",
+          "how": "DSH_SKILLS_ARCHIVE_REVERSE=1 node --test test/w14-skills-archive.test.js",
+          "expect": "仅 G-G9-c 红"
+        }
+      ]
     }
   ]
 }

@@ -204,6 +204,7 @@ L1 管理线会话（用户只说目标）
 - **P0 兼容**：DSH 0.2.2-rc.5 移除 agentTeams `tryMembership`/`listMembers` 后团队板与指标降级为显式「未采集」，不再假装有数据。
 - **P1–P6 判据补强**：UNVERIFIED 四态 / npm 真值对账 / 声明态校验 / SKIP 白名单登记 / 双结论互斥 / 示例态不渲染伪造百分比。
 - **P6 渲染补强 + 看板两个数**：进度位改 BD2Gap 机检节点、新增 Chrome 渲染层判据、/api/live 增 priorityQueue（口径与 priority.* 单源，不读 env）。
+- **G9″ 技能归档（插件侧）**：团队目录 `skills/<topic>.md` 只读解析（`loadSkillArchive`），状态 ok/dir-missing/empty/read-error；空集与缺节一律「未采集」，看板总览新增「技能归档」KPI；契约 `schema/team-skills.v0_1.json`，判据 `test/w14-skills-archive.test.js`（含反向 R-G9）。
 - **打包面**：`files` 含 scripts/ 与 schema/；包面文件数不手写（D944），以 `node scripts/check-pack-contents.mjs` 判据为准（internal=0）。
 ### 0.15.1：卡死能看见、对方忙时不再白等、心跳不再白写（已发布 2026-12-02）
 

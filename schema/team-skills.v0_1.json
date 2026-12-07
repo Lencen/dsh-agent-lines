@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://dsh-agent-lines/schema/team-skills.v0_1.json",
+  "title": "Team skill archive reading result",
+  "description": "G9″（0.15.2 B3）：团队目录 skills/ 的只读读取结果。空目录=未采集（status=empty, collected=false），缺节=dir-missing（missing 点名 skills/），绝不把空数组当全绿。",
+  "type": "object",
+  "required": ["enabled", "status", "collected", "skills", "missing"],
+  "properties": {
+    "enabled": { "type": "boolean", "description": "是否提供了 teamRoot（false 时 status 仍为 dir-missing 族，不得为 ok）" },
+    "root": { "type": ["string", "null"] },
+    "dir": { "type": ["string", "null"], "description": "<teamRoot>/skills" },
+    "status": { "type": "string", "enum": ["ok", "dir-missing", "empty", "read-error"] },
+    "collected": { "type": "boolean", "description": "是否真的采集到技能（false ⇒ 调用方必须显示「未采集」，禁 0 条全绿）" },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "source", "status"],
+        "properties": {
+          "name": { "type": "string", "description": "文件名去 .md" },
+          "source": { "type": "string", "description": "skills/<topic>.md（相对 teamRoot）" },
+          "status": { "type": "string", "enum": ["ok", "file-missing", "read-error"] },
+          "bytes": { "type": ["integer", "null"], "minimum": 0 },
+          "updatedAt": { "type": ["number", "null"] }
+        }
+      }
+    },
+    "missing": { "type": "array", "items": { "type": "string" }, "description": "缺节清单；dir-missing 时必须为 [\"skills/\"]" },
+    "reason": { "type": ["string", "null"], "description": "人读原因；空集必须含「未采集」" }
+  }
+}

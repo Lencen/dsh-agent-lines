@@ -191,6 +191,16 @@
               : 'priority.enabled=' + (pq.enabled ? 'true' : 'false') + ' · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟')
           return ovKpi('队列急件', urgent, 'queued 且 prio=INTERRUPT/PRIORITY · ' + hint) + ovKpi('普通超龄', over, 'queued 且 prio=NORMAL 且等待超阈值 · ' + hint)
         })()
+        + (function () {  // G9″（B3 2026-12-07）：技能归档——空集/缺节一律「未采集」机检节点，不许当 0 条全绿
+          var tw = (data && data.teamWorkspace) || null
+          var sk = tw && tw.skills ? tw.skills : null
+          var st = sk ? String(sk.status || '') : 'dir-missing'
+          var n = sk && Array.isArray(sk.skills) ? sk.skills.length : 0
+          var okState = sk && sk.collected === true && st === 'ok'
+          var val = okState ? String(n) : window.BD2Gap.auto('D2', '技能归档', {})
+          var why = okState ? ('skills/ 下 ' + n + ' 份技能文件 · 状态 ok') : ('状态 ' + st + '｜空集或缺节按未采集计，不得显示 0 条全绿')
+          return ovKpi('技能归档', val, why)
+        })()
     }
 
     if (linesEl) {
