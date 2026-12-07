@@ -2,7 +2,7 @@
  * P6 追加（B2 2026-12-07）：Board 2.0 示例态「不渲染伪造百分比」的反向判据。
  *
  * 正向：node --test test/board-p6-synthetic.test.js
- *   ① 主仓 smoke 全绿（44 checks）且 V41 在列；
+ *   ① 主仓 smoke 全绿（45 checks：V1-V42 + P6a/b/c）且 V41 在列；
  *   ② synthetic 分支行带 SYNTHETIC_NO_PCT 标记、不含 pct、不含 value=、显式「未采集」。
  * 反向：DSH_BOARD_P6_REVERSE=1|2 node --test test/board-p6-synthetic.test.js
  *   1 = 把 synthetic 分支改回「value=pct + pct%」（修复前的缺陷形态）⇒ 只有 V41 红，其余仍绿；
@@ -91,12 +91,12 @@ const REVERSE_MUTATIONS = {
 
 after(() => { for (const dir of tmpDirs) rmSync(dir, { recursive: true, force: true }) })
 
-test('P6S 正向：主仓 smoke 44 checks 全绿且 V41 在列', { timeout: 240_000 }, () => {
+test('P6S 正向：主仓 smoke 45 checks 全绿且 V41 在列', { timeout: 240_000 }, () => {
   const r = smoke(ROOT)
   assert.equal(r.status, 0, 'smoke 必须 rc=0；尾巴=' + r.out.slice(-400))
   assert.equal(r.failed.length, 0, 'FAIL 行必须为空；实际=' + JSON.stringify(r.failed))
   assert.ok(r.passed.some((n) => n.startsWith('V41')), 'V41 必须在 PASS 行里（判据在列且绿）；实际 PASS=' + r.passed.length)
-  assert.match(r.out, /BOARD2_VIEWS_SMOKE: PASS \(44 checks\)/, '总检查数 44（V1-V41 + P6a/b/c）')
+  assert.match(r.out, /BOARD2_VIEWS_SMOKE: PASS \(45 checks\)/, '总检查数 45（V1-V42 + P6a/b/c；L6 加 V42 后同步）')
 })
 
 test('P6S 正向：synthetic 分支行无 pct/value=、显式未采集，真实分支仍输出 pct%', () => {
