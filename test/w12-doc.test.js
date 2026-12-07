@@ -376,12 +376,20 @@ test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmT
     const zhPath = join(dir, 'README.md')
     let t = readFileSync(zhPath, 'utf8')
     t = t.replace('当前发布：v0.15.1', '当前发布：v0.15.2').replace('当前发布 `0.15.1`', '当前发布 `0.15.2`')
-    t = t.replace(/0\.15\.2 待发布（[^）]*）/g, '0.15.2').replace(/；`0\.15\.2` 待发布（[^）]*）/g, '')
+    t = t.split('待发布').join('')  // 收敛态：整词清掉（精确括号正则随文案漂移，实测栽过）
     writeFileSync(zhPath, t)
     const enPath = join(dir, 'README.en.md')
     let u = readFileSync(enPath, 'utf8')
     u = u.replace('Current release: v0.15.1', 'Current release: v0.15.2').replace('Current release `0.15.1`', 'Current release `0.15.2`')
-    u = u.replace(/0\.15\.2 pending release \([^)]*\)/g, '0.15.2').replace(/；`0\.15\.2` pending release \([^)]*\)/g, '')
+    u = u.split('pending release').join('')  // 同上（en）
+    // docs/*.md 同批收敛：C7 也扫 docs（发布序列文档本身会写「待发布」这个流程词），收敛态必须全域无此词
+    for (const name of readdirSync(join(dir, 'docs'))) {
+      if (!name.endsWith('.md')) continue
+      const p = join(dir, 'docs', name)
+      const txt = readFileSync(p, 'utf8')
+      const next = txt.split('待发布').join('').split('pending release').join('')
+      if (next !== txt) writeFileSync(p, next)
+    }
     writeFileSync(enPath, u)
   }
   const result = gate(dir, { DSH_NPM_REGISTRY: 'http://127.0.0.1:9' }) // 不监听端口 = 等价断网
