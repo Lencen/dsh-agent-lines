@@ -40,6 +40,10 @@
 | `pollMs` | int ms | `500` | Delivery loop tick |
 | `leaseTtlMs` | int ms | `30000` | Owner lease heartbeat |
 | `claimBatch` | int | `20` | Messages claimed per tick |
+| `priority.enabled` | boolean | `false` (G12 D1013) | `true` 开启 claim 双键排序（prio 档降序+created_at 升序）+配额降级+超龄插队；`false` 时与 0.15.1 行为逐字节一致（FIFO 单键，prio 列照存不参与排序） |
+| `priority.urgentWindowMs` | int ms | `60000` (min 1000) | 配额窗口；窗口内 rank=0 急件取件数上限 = `max(4, floor(claimBatch × urgentMaxRatio))`，超限降级 rank1 并记 `urgent_throttled` 事件 |
+| `priority.urgentMaxRatio` | ratio | `0.2` (min 0.05, max 0.9) | 上界 0.9 保证 NORMAL 席位（P1：Q<B）；配额把急件自身的无界积压挡在档外，不转嫁低档 |
+| `priority.starvationMs` | int ms | `1800000` (min 1000) | 超龄 NORMAL 插队阈值（至多一次，幂等标记 `starvation_jump` 事件）；默认对齐既有 defer 阈值口径（30min） |
 | `claimTimeoutMs` | int ms | `30000` | Stale `claimed` requeued after this |
 | `deliveryTimeoutMs` | int ms | `30000` | DSH prompt acceptance timeout |
 | `maxAttempts` | int | `8` | After that a message becomes `failed` |
