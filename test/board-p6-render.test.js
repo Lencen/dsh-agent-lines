@@ -100,7 +100,12 @@ const TEAM_NO_WF = ['# 团队目标', '', '## 团队目标', '写一部小说', 
 // TEAM.md 的流程小节名必须是「协作流程/流程」（lib/team-init.js:42 pick('协作流程','流程')），写成「工作流」会落回合成路径
 const TEAM_WITH_WF = ['# 团队目标', '', '## 团队目标', '写一部小说', '', '## 协作流程', '| 大纲 | 我 | 提纲 | 完成 |', '| 初稿 | 我 | 正文 | 进行中 |', '| 终稿 | 我 | 定稿 | 待开始 |', ''].join('\n')
 
-after(() => { for (const dir of tmpDirs) rmSync(dir, { recursive: true, force: true }) })
+after(() => {
+  // Chrome 杀进程后仍会写 profile 文件，删目录可能撞 ENOTEMPTY（全链并发下更容易）——重试+兜底不把清理竞态记成判据红
+  for (const dir of tmpDirs) {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }) } catch (error) { console.error('P6R 清理兜底（非判据）: ' + dir + ' -> ' + String(error && error.code || error)) }
+  }
+})
 
 test('P6R-1 渲染层（示例态）：无工作流 ⇒ 区文本无百分比、进度位显「未采集」、progress 无 value', { timeout: 240_000 }, async (t) => {
   if (!chrome) return t.skip('环境缺 Chrome（SKIP，非通过）')
