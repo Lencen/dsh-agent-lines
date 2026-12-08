@@ -109,22 +109,28 @@ test('P1-A 首例：Session 不在本进程且本实例无租约，wake 不得�
   try {
     const res = await call(harness, 'line_wake', { line: 'fake', reason: 'w6-fake-wake' })
     assert.equal(res.already, false, 'P1-A：Session 不在本进程且本实例无租约，wake 不得返回 already:true；实际=' + JSON.stringify(res))
-    assert.equal(res.action, 'needsRestart', 'J-W1b：未真正醒着时 action 必须是 needsRestart；实际=' + JSON.stringify(res))
-    assert.equal(res.reasonCode, 'session-and-lease-missing')
-    assert.equal(res.restartable, true, 'needsRestart 必须显式说可重启，否则调用方无从判断')
+    assert.equal(res.action, 'needsRecovery', 'J-NR-a（0.16.0 ②）：未真正醒着时 action 必须是 needsRecovery；实际=' + JSON.stringify(res))
+    // 0.16.0 ③：四码 —— 无 persistence 能力时 sessionExists 视为可解析 ⇒ out-of-process；旧码进 legacyReasonCode
+    assert.equal(res.reasonCode, 'session-out-of-process', 'J-RS-a：Session 不在进程且无持久层证据 ⇒ out-of-process；实际=' + JSON.stringify(res.reasonCode))
+    assert.equal(res.legacyReasonCode, 'session-and-lease-missing', 'J-RS-b：旧码兼容位必须回填 session-and-lease-missing；实际=' + JSON.stringify(res.legacyReasonCode))
+    assert.equal(res.needsRecovery, true, 'J-NR-a：needsRecovery 必须为 true')
+    assert.equal(res.deprecatedAction, 'needsRestart', 'J-NR-a：兼容位 deprecatedAction 必须是 needsRestart')
+    assert.equal(res.restartable, true, 'needsRecovery 必须显式说可重启，否则调用方无从判断')
     assert.equal(res.lifecycle, 'active', 'lifecycle 是当前状态，不因未醒着而改写')
   } finally { await harness.close() }
 })
 
-test('分支2：Session 活着但租约在别的实例 -> needsRestart/lease-not-held，且不得改库', async () => {
+test('分支2：Session 活着但租约在别的实例 -> needsRecovery/lease-missing（旧码 lease-not-held），且不得改库', async () => {
   const harness = await boot()
   try {
     const before = new LineStore(harness.dbPath)
     const lifecycleBefore = before.getLineRow(AGENT, 'borrowed').lifecycle
     before.close()
     const res = await call(harness, 'line_wake', { line: 'borrowed' })
-    assert.equal(res.action, 'needsRestart')
-    assert.equal(res.reasonCode, 'lease-not-held')
+    assert.equal(res.action, 'needsRecovery')
+    assert.equal(res.reasonCode, 'lease-missing', 'J-RS-a：Session 可解析、只是没租约 ⇒ lease-missing')
+    assert.equal(res.legacyReasonCode, 'lease-not-held', 'J-RS-b：旧码回填 lease-not-held')
+    assert.equal(/line_rebind/.test(String(res.hint)), false, 'J-NR-c：lease-missing 的 hint 不得劝 rebind（会撞 LINE_LEASE_HELD）；实际=' + JSON.stringify(res.hint))
     assert.equal(res.already, false)
     const after = new LineStore(harness.dbPath)
     assert.equal(after.getLineRow(AGENT, 'borrowed').lifecycle, lifecycleBefore, 'needsRestart 不得改写 lifecycle')
@@ -133,12 +139,13 @@ test('分支2：Session 活着但租约在别的实例 -> needsRestart/lease-not
   } finally { await harness.close() }
 })
 
-test('分支2：本实例租约有效但 Session 不在进程 -> needsRestart/session-missing', async () => {
+test('分支2：本实例租约有效但 Session 不在进程 -> needsRecovery/session-out-of-process（旧码 session-missing）', async () => {
   const harness = await boot()
   try {
     const res = await call(harness, 'line_wake', { line: 'ghost' })
-    assert.equal(res.action, 'needsRestart')
-    assert.equal(res.reasonCode, 'session-missing')
+    assert.equal(res.action, 'needsRecovery')
+    assert.equal(res.reasonCode, 'session-out-of-process', 'J-RS-a：Session 不在进程、持久层可解析 ⇒ out-of-process')
+    assert.equal(res.legacyReasonCode, 'session-missing', 'J-RS-b：旧码回填 session-missing')
     assert.equal(res.already, false)
   } finally { await harness.close() }
 })
@@ -217,7 +224,7 @@ test('P3-A retire：already 与 action 分离（首次 retired / 重复 none）'
 const MUTATION = {
   name: '把 needsRestart 分支改回旧行为 already:true',
   // 0.15.3：needsRestart 返回新增 recoverable/hint（加法位）——变异锚同步到新形态，不写死旧串
-  from: "      return { line: label, lifecycle: row.lifecycle, action: 'needsRestart', reasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }",
+  from: "      return { line: label, lifecycle: row.lifecycle, action: 'needsRecovery', needsRecovery: true, deprecatedAction: 'needsRestart', reasonCode, legacyReasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }",
   to: '      return { line: label, lifecycle: row.lifecycle, already: true, sessionId: row.session_id }',
 }
 

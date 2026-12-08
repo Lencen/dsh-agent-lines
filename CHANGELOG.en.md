@@ -7,6 +7,8 @@ English | [中文](CHANGELOG.md)
 ## 0.16.0 (2026-12-08, pending release)
 
 - **Breaking minor** (contract: plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md):
+  - **BREAKING (2)**: `line_wake` `action` changes from `needsRestart` to `needsRecovery`, plus a boolean `needsRecovery:true`; the compatibility field `deprecatedAction:'needsRestart'` is kept for one minor (removed in 0.17.0). Callers branching on the old string should switch to `needsRecovery` or `deprecatedAction`.
+  - **BREAKING (3)**: `reasonCode` is split into four codes `session-unbound` / `session-gone` / `session-out-of-process` / `lease-missing` (precedence unbound > gone > out-of-process > lease-missing); the compatibility field `legacyReasonCode` carries the old codes (session-missing / session-and-lease-missing / lease-not-held) for one minor. **`session-out-of-process` is the real state from the novel-team incident**: the Session is in the persistence layer but not in this process - it can be rebound with its context preserved.
   - 4a line_status groundwork: each line gains cwd / workspaceId / previousSessionIds (deduped, most-recent-first, <=5); recoverable is unified to sessionExists (in-process or resolvable in the persistence layer).
   - **Behavior change (defect fix)**: line_status.recoverable was `live OR has rebind history` and is now `sessionExists` - a Session that is on disk and can be rebound was previously reported as unrecoverable, which is the defect itself, not a silent semantic change.
 

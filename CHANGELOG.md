@@ -7,6 +7,8 @@
 ## 0.16.0 (2026-12-08，待发布)
 
 - **破坏性 minor**（契约见 plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md）：
+  - **BREAKING（②）**：`line_wake` 的 `action: 'needsRestart'` → `'needsRecovery'`，并新增布尔 `needsRecovery:true`；兼容位 `deprecatedAction:'needsRestart'` 保留一版（0.17.0 删）。按旧字符串分支的调用方请改判 `needsRecovery` 或 `deprecatedAction`。
+  - **BREAKING（③）**：`reasonCode` 拆四码 `session-unbound` / `session-gone` / `session-out-of-process` / `lease-missing`（判定优先级 unbound > gone > out-of-process > lease-missing）；兼容位 `legacyReasonCode` 按旧码回填（session-missing / session-and-lease-missing / lease-not-held），保留一版。**`session-out-of-process` 是小说事故的真实态**：Session 在持久层、不在本进程，可绑回、上下文保留。
   - ④a line_status 地基：每行新增 cwd / workspaceId / previousSessionIds（去重、最近优先、≤5）；recoverable 统一为 sessionExists（进程内或持久层可解析）。
   - **行为变更（修缺陷）**：line_status.recoverable 旧义「live ∨ 有 rebind 历史」→ 新义「sessionExists」——盘上 Session 明明可绑回却报不可恢复，属缺陷本体，非静默改义。
 

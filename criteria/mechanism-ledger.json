@@ -1024,6 +1024,57 @@
           "expect": "J-ST-a-2 红"
         }
       ]
+    },
+    {
+      "id": "m-needs-recovery",
+      "name": "needsRestart→needsRecovery 与 reasonCode 四码（0.16.0 ②③）",
+      "contract": "line_wake 未醒着时返回 action needsRecovery + needsRecovery:true（兼容位 deprecatedAction）；reasonCode 四码 session-unbound/session-gone/session-out-of-process/lease-missing（优先级 unbound>gone>out-of-process>lease-missing），兼容位 legacyReasonCode；hint 按码分叉",
+      "criteria": [
+        "test/w20-needs-recovery.test.js"
+      ],
+      "observability": [
+        "needsRecovery",
+        "deprecatedAction",
+        "reasonCode",
+        "legacyReasonCode"
+      ],
+      "boundaries": [
+        "空 session_id",
+        "进程与盘都没有",
+        "盘上有不在进程",
+        "无租约"
+      ],
+      "fallback": "判定取不到持久化能力时按可解析处理（与 index.sessionExists 同口径），不把不失信息的情况判成 gone",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "删 needsRecovery/deprecatedAction -> 实测 J-NR-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_NEEDS_RECOVERY_REVERSE=1 node --test test/w20-needs-recovery.test.js",
+          "expect": "仅 J-NR-a 红"
+        },
+        {
+          "case": "已恢复分支带兼容位 -> 实测 J-NR-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_NEEDS_RECOVERY_REVERSE=2 node --test test/w20-needs-recovery.test.js",
+          "expect": "仅 J-NR-b 红"
+        },
+        {
+          "case": "out-of-process 判成 gone -> 实测 J-RS-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_RECOVERY_CODE_REVERSE=1 node --test test/w20-needs-recovery.test.js",
+          "expect": "仅 J-RS-a 红"
+        },
+        {
+          "case": "legacyReasonCode 不映射 -> 实测 J-RS-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_RECOVERY_CODE_REVERSE=2 node --test test/w20-needs-recovery.test.js",
+          "expect": "仅 J-RS-b 红"
+        }
+      ]
     }
   ]
 }
