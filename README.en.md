@@ -10,8 +10,6 @@ GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
 > **Known issue (0.15.1)**: DSH 0.2.2-rc.5 removed the agentTeams `tryMembership` / `listMembers` APIs, so the team board and metrics are unavailable there (`line_team_board` returns `available:false`; the snapshot stops updating). Fixed in 0.15.2 (P0, ledger D992); workaround: rebuild `team-board.json` from `team_task_list` results. Market L5 verification covers up to 0.14.2 (2026-11-25); 0.15.1 is pending re-verification.
 
-> **Known issue (0.15.1)**: DSH 0.2.2-rc.5 removed the agentTeams `tryMembership` / `listMembers` APIs, so the team board and metrics are unavailable there (`line_team_board` returns `available:false`; the snapshot stops updating). Fixed in 0.15.2 (P0, ledger D992); workaround: rebuild `team-board.json` from `team_task_list` results. Market L5 verification covers up to 0.14.2 (2026-11-25); 0.15.1 is pending re-verification.
-
 > Community plugin for DeepSeek Harness. Not an official DeepSeek product.
 
 > **100% Vibe Coding, maintenance phase.**

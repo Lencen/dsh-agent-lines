@@ -10,8 +10,6 @@ GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
 > **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
 
-> **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
-
 > DeepSeek Harness 社区插件，不是 DeepSeek 官方产品。
 
 > **100% Vibe Coding、维护期。**
