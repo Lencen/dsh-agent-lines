@@ -111,7 +111,7 @@ const repo = resolve(repoArg)
   const listIf = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name) : [])
   const criteriaFiles = listIf(criteriaDir)
   const checkScripts = listIf(scriptsDir).filter(n => /^check-.*\.mjs$/.test(n))
-  const EXPECT_CRITERIA = 5 // P1（B1）：+criteria/expected-skips.json（预期跳过白名单/P1-P6 词表）
+  const EXPECT_CRITERIA = 6 // P1（B1）：+criteria/expected-skips.json；0.15.3：+criteria/readme-dup-allow.json（C22 README 去重白名单）
   const EXPECT_SCRIPTS = 10
   if (criteriaFiles.length !== EXPECT_CRITERIA || checkScripts.length !== EXPECT_SCRIPTS) {
     console.error('BLOCKED CHECK_NEEDS_REPO reason=CRITERIA_SCRIPTS_MISMATCH criteria_files=' + criteriaFiles.length + '/' + EXPECT_CRITERIA + ' check_scripts=' + checkScripts.length + '/' + EXPECT_SCRIPTS)

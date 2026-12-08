@@ -516,6 +516,8 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   cpSync(join(ROOT, 'lib', 'registry-probe.mjs'), join(EXPORT_TREE, 'lib', 'registry-probe.mjs'))
   // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
   cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
+  // 0.15.3：C22 新增白名单 criteria/readme-dup-allow.json——镜像必须同拷，否则 C22 判「白名单缺失」直接红
+  cpSync(join(ROOT, 'criteria', 'readme-dup-allow.json'), join(EXPORT_TREE, 'criteria', 'readme-dup-allow.json'))
   // P3/P4 连锁：导出树 CHANGELOG 双文是 0.15.0 包原配——不能整拷源仓 0.15.1 版（会与 package=0.15.0 在 C5/C6b 错配），
   // 只做 C20 所需最小同步：0.11.6 zh 行对齐源仓原史（四修 a：原史+映射吸收复合注；旧 patched 态还原）+ 双文头部状态词声明句。
   for (const [f, decl] of [['CHANGELOG.md', '> 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。'], ['CHANGELOG.en.md', '> Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).']]) {
