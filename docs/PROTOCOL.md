@@ -143,6 +143,8 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
 - 目标不存在（0.14.4 契约变更）：line_send **不再抛 LINE_NOT_FOUND**，改为 `delivery:'refused'` + `reason:'not-found'`（`id`/`state` 为 null，不落行）；LINE_NOT_FOUND 仍由库层 `store.send`（发送方线未注册）与其它工具（line_retire / line_hibernate / line_wake / line_rebind / line_rename / line_set_role / line_create replace 等）抛出。
 - 投递三态（0.14.4）：line_send 恒返回 `delivery`（`pending` / `deferred` / `refused`）、`targetLeaseLive`（本实例对该目标线持有效租约，谓词-2）、`targetLive`（目标 Session 在本进程，仅供调用方对照，不参与 delivery）。`deferred` 带 `reason:'not-running'`；`refused` 带 `reason`（`not-found` / `retired` / `hibernating`）且不落行；`pending` 与 `deferred` 照旧入队 `state:'queued'`（入队语义不变）。
 - rebind：原子切换 lines.session_id，generation+1；旧 Session 不删除。
+- **`line_recover`（0.16.0 ①）**：一键恢复阶梯 `none|resumed|rebound|restarted`；未授权重启返回 `action:'none'` + `blocked:'restart-not-allowed'`（**不抛错**）；`allowRestart` 默认 false，两步用法见 AGENTS。
+- **`GET /api/status`（0.16.0 C）**：只读状态快照（`schemaVersion`/`readOnly`/`counts`/`lines[]`/`unavailable[]`）；`?line=` 单线、未知线 404、非 GET 405（body `{error:'read-only'}`）、计算超时 503；进程内面与 cwd/workspaceId 一律 `null` + `reason`。
 - **reasonCode 四码（0.16.0）**：`session-unbound`（行未绑 Session）/ `session-gone`（进程与持久层都没有，只能重建）/ `session-out-of-process`（持久层有、本进程无，**可绑回且上下文保留**）/ `lease-missing`（Session 可用但本实例无有效租约，**不要抢租约**，会 `LINE_LEASE_HELD`）。判定优先级 unbound > gone > out-of-process > lease-missing；旧码经 `legacyReasonCode` 回填一版。
 - **needsRestart ≠ 只能 restart（0.15.3）**：`line_wake` 报 `needsRestart`（或 `line_status` 每行 `recoverable:true`）时，**先试** `line_rebind(line, oldSessionId)`——旧 Session 还活着就把标签绑回去，上下文（turns/tokens/记忆）保留；只有旧 Session 真没了才 `line_restart`（新 Session 无上下文、不继承 workspace、需补交接）。`line_wake` 返回值里的 `hint` 会给这条提示。
 - migrate=queued：queued/claimed 迁移到新 Session；delivered/acked 不重投。

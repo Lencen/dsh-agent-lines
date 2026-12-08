@@ -1182,6 +1182,51 @@
           "expect": "仅 J-RC-d 红"
         }
       ]
+    },
+    {
+      "id": "m-api-status",
+      "name": "/api/status 只读状态 API（0.16.0 C）",
+      "contract": "GET /api/status（含 ?line= 单线、未知线 404、非 GET 405）；只读打开 DB、不写库不建快照、计算 2s 超时 503；响应体 schemaVersion/readOnly/generatedAt/source/counts/lines[]/unavailable[]；进程内面与持久层面一律 null+reason",
+      "criteria": [
+        "test/w22-api-status.test.js"
+      ],
+      "observability": [
+        "buildStatusSnapshot",
+        "schemaVersion",
+        "process-local-unavailable",
+        "unavailable"
+      ],
+      "boundaries": [
+        "DB 不存在",
+        "计算超时",
+        "进程内面不可达",
+        "WAL 共享内存件"
+      ],
+      "fallback": "DB 不存在 503；超时 503 timeout；不可达面 null+reason（不编造值）",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "docs/ARCHITECTURE.md"
+      ],
+      "reverse": [
+        {
+          "case": "live 返回伪值 -> 实测 J-API-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=1 node --test test/w22-api-status.test.js",
+          "expect": "仅 J-API-b 红"
+        },
+        {
+          "case": "请求路径写库 -> 实测 J-API-d 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=2 node --test test/w22-api-status.test.js",
+          "expect": "仅 J-API-d 红"
+        },
+        {
+          "case": "放行非 GET -> 实测 J-API-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=3 node --test test/w22-api-status.test.js",
+          "expect": "仅 J-API-a 红"
+        }
+      ]
     }
   ]
 }
