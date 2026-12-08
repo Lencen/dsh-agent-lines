@@ -4,7 +4,7 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
-## 0.15.3 (2026-12-08, pending release)
+## 0.15.3 (2026-12-08, released)
 
 - Release-state adaptive criteria: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG head release marker (both released and pending trees must be green, each with a reverse).
 
