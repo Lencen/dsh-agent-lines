@@ -293,7 +293,12 @@ const BUDGETS = resolveBudgets()
 const WAIT_TIMEOUT = BUDGETS.lockMs + BUDGETS.portMs  // 兼容别名（F17 静态断言把守：锁路/端口路不得回并共用一个数）
 // GATE 协议行：起停各写一行，别人看到 GATE-START 就不抢 chrome（Lead 12:42 定）。
 console.log('GATE-START ' + process.pid + ' ' + process.argv.slice(2).join(' '))
-const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
+// 0.15.3：锁路径可用 DSH_EMPTY_STATE_CHROME_LOCK 覆写（默认不变：tmpdir()/dsh-empty-state-chrome.lock）。
+// 动机：并发跑者（dev/QA/Lead）撞同一把全局锁会互相 EEXIST；单跑者窗口期可用 flock 之外再用独立锁路径隔离。
+// 与 test/empty-state-readiness.test.js 同源：两处都读同一个 env 名与同一默认表达式（判据 G-LOCK-a 咬这条）。
+const LOCK_FILE = process.env.DSH_EMPTY_STATE_CHROME_LOCK !== undefined && String(process.env.DSH_EMPTY_STATE_CHROME_LOCK).trim() !== ''
+  ? String(process.env.DSH_EMPTY_STATE_CHROME_LOCK).trim()
+  : join(tmpdir(), 'dsh-empty-state-chrome.lock')
 let _CLK_TCK_CACHE = null
 function clkTck () {
   if (_CLK_TCK_CACHE !== null) return _CLK_TCK_CACHE

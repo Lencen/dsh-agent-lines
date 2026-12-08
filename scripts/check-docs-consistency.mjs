@@ -176,6 +176,44 @@ const PAIRS = [
   else ok('C6b readme covers recent versions (' + required.join(',') + ')')
 }
 
+// ---------- C22 README 行/段去重（0.15.3）：release 报的判据缺口——merge 造成 README 段重复而 27 checks 全绿 ----------
+// 口径：只扫 README.md / README.en.md（不扩全仓，避免噪声）；「带标记的行」出现 >1 次 ⇒ 红，并报行号与原行。
+// 带标记的行 = blockquote（> 开头）/ 段标题（# 开头）/ 含版本号 x.y.z / 含粗体 **…** 的行；代码块内不算（示例合法）。
+// 白名单：合法重复逐条登记（目录行 / 示例 / badge），不许通配；删白名单项若该行真的重复则红。
+{
+  const c22Name = 'C22 README line/section dedup'
+  const wlPath = 'criteria/readme-dup-allow.json'
+  let allow = []
+  try { const doc = JSON.parse(readFileSync(resolve(ROOT, wlPath), 'utf8')); allow = Array.isArray(doc.allow) ? doc.allow : [] } catch { allow = null }
+  const bad = []
+  if (allow === null) bad.push('白名单 ' + wlPath + ' 缺失或不可解析')
+  else {
+    for (const file of ['README.md', 'README.en.md']) {
+      const lines = read(file).split(String.fromCharCode(10))
+      const seen = new Map()
+      let inFence = false
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim()
+        if (/^```/.test(trimmed)) { inFence = !inFence; return }
+        if (inFence) return
+        if (trimmed === '') return
+        const marked = /^>/.test(trimmed) || /^#{1,6}\s/.test(trimmed) || /\d+\.\d+\.\d+/.test(trimmed) || /\*\*[^*]+\*\*/.test(trimmed)
+        if (!marked) return
+        const hit = seen.get(trimmed)
+        if (hit === undefined) { seen.set(trimmed, [idx + 1]); return }
+        hit.push(idx + 1)
+      })
+      for (const [text, hits] of seen) {
+        if (hits.length < 2) continue
+        const allowed = allow.some((a) => a && a.file === file && String(a.line || '') === text)
+        if (!allowed) bad.push(file + ':' + hits.join(',') + ' 重复 ' + hits.length + ' 次: ' + text.slice(0, 70))
+      }
+    }
+  }
+  if (bad.length === 0) ok(c22Name + ' (README ×2；重复=0 或已白名单登记 ' + allow.length + ')')
+  else fail(c22Name, bad.slice(0, 5).join(' ; ') + (bad.length > 5 ? ' …(+' + (bad.length - 5) + ')' : ''))
+}
+
 // ---------- C7 过期标记扫描（README/docs，排除 CHANGELOG） ----------
 // B2（2026-12-07，Lead 15:14 ①）：待发布期的 README 必须声明「当前发布仍是上一个版本 + 新版本待发布」，
 // 所以「待发布」不能全域禁——改为**限定用法**：只允许紧邻待发布版本号的行内使用（例如「0.15.2 待发布」），

@@ -943,6 +943,43 @@
           "expect": "仅 G-F2-b 红"
         }
       ]
+    },
+    {
+      "id": "m-rebind-hint",
+      "name": "needsRestart 的可恢复提示（line_wake hint / line_status recoverable）",
+      "contract": "line_wake 的 needsRestart 分支必须带 recoverable 与 hint（指向 line_rebind(oldSessionId) 优先）；line_status 每行带 recoverable:boolean（加法位，旧字段不动）",
+      "criteria": [
+        "test/w17-rebind-hint.test.js"
+      ],
+      "observability": [
+        "recoverable",
+        "hint",
+        "oldSessionId"
+      ],
+      "boundaries": [
+        "Session 不在本进程",
+        "租约不在本实例",
+        "rebind 无历史"
+      ],
+      "fallback": "取不到可恢复证据时 recoverable=false，不编造",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "删 line_wake hint -> 实测 G-RB-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0153.md",
+          "how": "DSH_REBIND_REVERSE=1 node --test test/w17-rebind-hint.test.js",
+          "expect": "仅 G-RB-a 红"
+        },
+        {
+          "case": "recoverable 恒 false -> 实测 G-RB-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0153.md",
+          "how": "DSH_REBIND_REVERSE=2 node --test test/w17-rebind-hint.test.js",
+          "expect": "仅 G-RB-b 红"
+        }
+      ]
     }
   ]
 }

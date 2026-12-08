@@ -4,6 +4,10 @@
 
 > 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。
 
+## 0.15.3 (2026-12-08，已发布)
+
+- 发布态自适应判据：P4-2 / R-C15 / R-C21 按 CHANGELOG 首节发布态词两态自适应（已发布态与待发布态都必须绿，各配反向）。
+
 ## 0.15.2 (2026-12-08，已发布)
 
 - G12 急缓插队（默认关闭，D1013）：`priority.enabled=false` 默认时 claim 仍单键 FIFO（与 0.15.1 逐字节一致）；显式开启后双键排序（prio 三档 INTERRUPT|PRIORITY|NORMAL 与平台同词表）+ 配额降级（`urgent_throttled`）+ 超龄插队一次（`starvation_jump`）+ 连续窗口去重报警；`prio` 列 additive 迁移（SCHEMA_VERSION 16，NULL=NORMAL 不回填）；**饥饿有界仅自库态**（G12-c 轮数界；端到端随外部 P1 单 D914，未落地前写「待复验」）；看板另加「两个数」（队列急件数 / 普通超龄数，无 prio 列的旧库显式「未采集」不装 0）；PROTOCOL/KNOWN_ISSUES 声明同批变更（G12-g 中英互锁）。

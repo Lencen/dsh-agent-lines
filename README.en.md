@@ -6,7 +6,7 @@ English | [中文](README.md)
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> Current release: v0.15.2 (2026-12-08; fallback v0.15.1) — 0.15.2 = G12 urgent priority (default off, D1013; explicit priority.enabled; byte-identical to 0.15.1 when disabled) + P0 compatibility layer (team board usable again after DSH 0.2.2-rc.5 removed the agentTeams API); 0.15.1 = see a stuck turn / no waiting out a busy peer / no wasted heartbeats + 13 internal criteria fixes; see CHANGELOG.
+> Current release: v0.15.3 (2026-12-08; fallback v0.15.2) — 0.15.3 = release-state-adaptive criteria (both pre- and post-release states must be green, each with a reverse) + C22 README duplicate-section judge + overridable Chrome lock path (`DSH_EMPTY_STATE_CHROME_LOCK`) + an actionable `line_rebind` hint in `line_status`.needsRestart (additive `recoverable` flag); 0.15.2 = G12 urgent priority (default off) + P0 compatibility layer (team board usable again on DSH 0.2.2-rc.5); 0.15.1 = see a stuck turn / no waiting out a busy peer / no wasted heartbeats + 13 internal criteria fixes; see CHANGELOG.
 
 > **Known issue (0.15.1)**: DSH 0.2.2-rc.5 removed the agentTeams `tryMembership` / `listMembers` APIs, so the team board and metrics are unavailable there (`line_team_board` returns `available:false`; the snapshot stops updating). Fixed in 0.15.2 (P0, ledger D992); workaround: rebuild `team-board.json` from `team_task_list` results. Market L5 verification covers up to 0.14.2 (2026-11-25); 0.15.1 is pending re-verification.
 
@@ -196,6 +196,10 @@ Full text (invariants I1–I7, the five tradeoffs and what they cost, non-goals,
 Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md).
 
 ## What each version adds (business scenarios)
+
+### 0.15.3
+
+- **Release-state adaptive criteria**: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG state word; both trees - before and after a release - must stay green (each with a reverse), so a hardcoded single state no longer turns the gate red on a release.
 
 ### 0.15.2
 
@@ -723,7 +727,7 @@ This is transport-level protection. It does not guarantee that two agents will n
 
 ## Status
 
-Current release `0.15.2` (2026-12-08; fallback `0.15.1`) (maintenance phase); G12 urgent priority is off by default (priority.enabled). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
+Current release `0.15.3` (2026-12-08; fallback `0.15.2`) (maintenance phase); G12 urgent priority is off by default (priority.enabled). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
 
 ## Credits
 
