@@ -612,7 +612,7 @@ test('P4-2 接线：门禁 C14d 必须调 decideNpmTruth 且按其 result 分流
   // npm-truth.mjs 仍是「待发布是否过期」的规则源，但 C14d 的接线点已换成直连探测（不得再用 npm CLI）
   assert.match(gateSrc, /import \{ probeRegistry, decideRegistryTruth \} from '\.\.\/lib\/registry-probe\.mjs'/, '门禁必须 import 直连探测与判定纯函数')
   assert.match(gateSrc, /decideRegistryTruth\(\{ pkgVersion, pendingWord, headNote, probe \}\)/, 'C14d 必须把探测结果交给判定纯函数')
-  assert.match(gateSrc, /probeRegistry\(\{ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 \}\)/, 'C14d 必须走直连探测（8s+1 重试）')
+  assert.match(gateSrc, /probeRegistry\(\{ base: registryBase, pkgName, pkgVersion, timeoutMs: 12000, retries: 2 \}\)/, 'C14d 必须走直连探测（0.15.4 起 12s + 重试 2；随预算演进同步）')
   assert.doesNotMatch(gateSrc, /spawnSync\('npm'/, 'C14d 不得再用 npm CLI（实测单次 78–79s，8s 预算必超时 ⇒ 发布闸不可复现）')
   assert.match(gateSrc, /if \(verdict\.result === 'mismatch'\)/, 'mismatch 必须按 verdict 分流到 fail（红）')
   // C21 / C14d 豁免：**两态自适应**（0.15.3 首项）——待发布期必须登记；已发布期必须已清理（残留即红）

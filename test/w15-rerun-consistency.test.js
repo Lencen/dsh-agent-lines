@@ -98,3 +98,40 @@ test('R-F2 反向：D 段退化成只比 rc ⇒ G-F2-b 的 NON_DETERMINISTIC 断
   const lib = readFileSync(join(ROOT, 'lib', 'rerun-consistency.mjs'), 'utf8')
   assert.match(lib, /onlyRc \? rcA === rcB/, 'R-F2：判定核心的反向分支必须退化成只比 rc（lib/rerun-consistency.mjs）')
 })
+
+// ============================================================================
+// P2（0.15.4 热修 ①）：汇总行「<全大写键>: PASS (N checks)」不得被当成逐项判定。
+// 语料为本地桩被验物：人读模式打印 28 条逐项 PASS + 汇总行 PASS（正是 QA 报的形态）；--json 模式打印同 28 条 checks。
+// 正向：verdicts 两模式都必须是 28（旧实现人读 29 ⇒ NON_DETERMINISTIC）；
+// 反向（DSH_RERUN_SUMMARY_REVERSE=1 恢复旧行为）：本用例必红。
+// ============================================================================
+test('G-F2-c 汇总行恰为 PASS 时不得多算一条（已发布态形态）', { timeout: 300_000 }, () => {
+  const dir = newLocalDir('w15-summary-')
+  const target = join(dir, 'summary-verifier.mjs')
+  const NAMES = Array.from({ length: 28 }, (_, i) => 'C' + (i + 1) + ' item ' + (i + 1))
+  writeFileSync(target, [
+    'const NAMES = ' + JSON.stringify(NAMES),
+    'if (process.argv.includes(\'--json\')) {',
+    '  console.log(JSON.stringify({ ok: true, checks: NAMES.map((n) => ({ name: n, pass: true, detail: \'\' })) }))',
+    '  process.exit(0)',
+    '}',
+    'for (const n of NAMES) console.log(\'PASS \' + n)',
+    'console.log(\'DOCS_CONSISTENCY: PASS (28 checks)\')  // 汇总行：旧实现会多收这一条',
+    'process.exit(0)',
+    '',
+  ].join('\n'))
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-rerun-consistency.mjs'), '--target', target, '--mode-b=--json'], { cwd: ROOT, encoding: 'utf8', timeout: 300_000 })
+  const out = String(r.stdout || '') + String(r.stderr || '')
+  const aSet = (out.match(/RERUN_MODE_A: rc=0 verdicts=(\d+)/) || [])[1]
+  const bSet = (out.match(/RERUN_MODE_B: rc=0 verdicts=(\d+)/) || [])[1]
+  if (process.env.DSH_RERUN_SUMMARY_REVERSE === '1') {
+    assert.notEqual(r.status, 0, 'G-F2-c 反向：旧行为（收汇总行）下必须 NON_DETERMINISTIC；实际 rc=' + r.status + '；尾=' + out.slice(-300))
+    console.log('G-F2-c 反向实测：rc=' + r.status + ' A=' + aSet + ' B=' + bSet)
+  } else {
+    assert.equal(r.status, 0, 'G-F2-c：两模式必须一致；尾=' + out.slice(-300))
+    assert.equal(aSet, '28', 'G-F2-c：人读模式 verdicts 必须 28（不得把汇总行算进去）；实际=' + aSet)
+    assert.equal(bSet, '28', 'G-F2-c：--json 模式 verdicts 必须 28；实际=' + bSet)
+    assert.match(out, /RERUN_DELTA: none/, 'G-F2-c：必须报两模式集合一致')
+    console.log('G-F2-c 实测：A=' + aSet + ' B=' + bSet + ' 一致')
+  }
+})

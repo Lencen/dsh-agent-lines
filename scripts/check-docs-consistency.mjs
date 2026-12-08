@@ -451,7 +451,7 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
   const pendingWord = /待发布|未发布|未单独发布/.test(headNote)
   const probe = npmTruthArg === 'off'
     ? null
-    : await probeRegistry({ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 })
+    : await probeRegistry({ base: registryBase, pkgName, pkgVersion, timeoutMs: 12000, retries: 2 })  // 0.15.4：实测单次 2.18/4.05/10.00s，旧预算(8s×2)在已发布态抖动
   const probeNote = probe === null ? '' : ('registry ' + (probe.via || 'https') + ' elapsed=' + probe.elapsedMs + 'ms attempts=' + probe.attempts + (probe.error ? ' err=' + probe.error : ''))
   if (npmTruthArg === 'off') {
     npmTruthResult = 'off'
