@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'  // 0.15.3：锁路径默认值须与 scripts/check-empty-state.mjs 同源（tmpdir()）
 import { spawnSync } from 'node:child_process'
 
 // ============================================================================
@@ -27,6 +28,12 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..')
 const EXT_BASE = process.env.DSH_REVERSE_BASE || '/media/xiaoqi/数据/tmp-work'
 const reverseMode = process.env.DSH_EMPTY_STATE_READINESS_REVERSE || ''
+
+// 0.15.3：chrome 锁路径与 scripts/check-empty-state.mjs 同源——同一 env 名、同一默认表达式。
+// 动机：并发跑者撞同一把全局锁会互相 EEXIST；单跑者窗口期可用独立锁路径隔离（env 覆写，默认不变）。
+const CHROME_LOCK_FILE = process.env.DSH_EMPTY_STATE_CHROME_LOCK !== undefined && String(process.env.DSH_EMPTY_STATE_CHROME_LOCK).trim() !== ''
+  ? String(process.env.DSH_EMPTY_STATE_CHROME_LOCK).trim()
+  : join(tmpdir(), 'dsh-empty-state-chrome.lock')
 const tmpDirs = []
 
 // S10 挂载守卫（fail-closed）：整树副本只能落外置盘；未挂载时 mkdirSync 会静默落到系统盘。
@@ -603,11 +610,11 @@ test('F14 ③ 同一 check 名既 SKIP 又 PASS -> RED DOUBLE_VERDICT（Lead 18:
 test('F15 ⑨ 锁 liveness：holder pid 存活但非本判据进程 -> 必须清理，不得白等超时', { timeout: 240_000 }, () => {
   // 构造：锁内容=pid 1（init，存活但 cmdline 不含 check-empty-state）——qa「root 属主僵尸锁」的无 root 等价形态
   // 夹具自清：反向（mode20 删 liveness）时变异版会超时且不清锁 ⇒ finally 必须清，否则残留锁污染后续跑（09:5x 实测踩到）
-  writeFileSync('/tmp/dsh-empty-state-chrome.lock', '1', { flag: 'wx' })
+  writeFileSync(CHROME_LOCK_FILE, '1', { flag: 'wx' })
   try {
     var f15 = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
   } finally {
-    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+    try { unlinkSync(CHROME_LOCK_FILE) } catch {}
   }
   const { status, output } = f15
   assert.equal(status, 0, '⑨ pid 存活但 cmdline 非本判据 ⇒ 僵尸清理后正常跑（A 改前实测 CDP_LOCK_TIMEOUT rc=1）\n' + output.slice(-600))
@@ -616,11 +623,11 @@ test('F15 ⑨ 锁 liveness：holder pid 存活但非本判据进程 -> 必须清
 })
 test('F16 P4 锁三支：死 pid（ESRCH）⇒ 必须快速清理，不得白等超时', { timeout: 240_000 }, () => {
   // 构造：锁内容=999999（裸 pid 串，无此进程——ESRCH）；夹具自清同 F15（反向 mode21 删 stale 支后变异版会白等 ⇒ finally 必须清
-  writeFileSync('/tmp/dsh-empty-state-chrome.lock', '999999', { flag: 'wx' })
+  writeFileSync(CHROME_LOCK_FILE, '999999', { flag: 'wx' })
   try {
     var f16 = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
   } finally {
-    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+    try { unlinkSync(CHROME_LOCK_FILE) } catch {}
   }
   const { status, output } = f16
   assert.equal(status, 0, 'P4 死 pid ⇒ stale 清理后正常跑（0.15.1 对真死 pid 已清；NaN 形态三支后同堵）\n' + output.slice(-400))
@@ -630,11 +637,11 @@ test('F16 P4 锁三支：死 pid（ESRCH）⇒ 必须快速清理，不得白等
 
 test('F16b P4 锁三支：pid 不可判内容（NaN 形态）⇒ undecidable 诚实红，不白等 91s', { timeout: 60_000 }, () => {
   // 构造：锁内容=非 JSON 且非纯数字（Number(...) 为 NaN）——0.15.1 实测白等 91s + CDP_LOCK_TIMEOUT 不清锁的缺陷形态
-  writeFileSync('/tmp/dsh-empty-state-chrome.lock', 'garbage-not-a-pid', { flag: 'wx' })
+  writeFileSync(CHROME_LOCK_FILE, 'garbage-not-a-pid', { flag: 'wx' })
   try {
     var f16b = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
   } finally {
-    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+    try { unlinkSync(CHROME_LOCK_FILE) } catch {}
   }
   const { status, output } = f16b
   assert.equal(status, 2, 'P4 NaN 形态 ⇒ undecidable ⇒ UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
@@ -644,13 +651,13 @@ test('F16b P4 锁三支：pid 不可判内容（NaN 形态）⇒ undecidable 诚
 
 test('F17-a P5 预算解耦：不可判锁等待窗走 LOCK_LIVENESS_MS（5s 预算实测快红，不得膨胀到总预算）', { timeout: 240_000 }, () => {
   // 构造：锁内容=不可判 garbage（NaN 形态）；P5 后 undecidable 在 LOCK_LIVENESS_MS 窗内复判、窗满 exit 2（LOCK_LIVENESS_TIMEOUT）
-  writeFileSync('/tmp/dsh-empty-state-chrome.lock', 'garbage-not-a-pid', { flag: 'wx' })
+  writeFileSync(CHROME_LOCK_FILE, 'garbage-not-a-pid', { flag: 'wx' })
   try {
     const t0 = Date.now()
     var f17a = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_LOCK_LIVENESS_MS: '5000', DSH_EMPTY_STATE_CDP_PORT_MS: '5000' })
     var dur17a = Date.now() - t0
   } finally {
-    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+    try { unlinkSync(CHROME_LOCK_FILE) } catch {}
   }
   const { status, output } = f17a
   assert.equal(status, 2, 'P5 不可判锁 ⇒ 窗满 UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
