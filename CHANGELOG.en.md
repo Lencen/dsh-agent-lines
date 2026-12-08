@@ -4,7 +4,7 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
-## 0.15.2 (2026-12-07, pending release)
+## 0.15.2 (2026-12-08, released)
 
 - G12 urgent priority (default off, D1013): with `priority.enabled=false` (default) claim stays single-key FIFO (byte-identical to 0.15.1); when explicitly enabled: two-key ordering (prio tiers INTERRUPT|PRIORITY|NORMAL aligned with the platform), quota degradation (`urgent_throttled`), at-most-once aged jump (`starvation_jump`), and deduplicated consecutive-window alarms; additive `prio` column migration (SCHEMA_VERSION 16, NULL=NORMAL, no backfill); **starvation bound is self-DB only** (G12-c round form; end-to-end depends on external P1 ticket D914 and stays "pending re-verification"); the board also grows the two numbers (queued urgent / over-age normal, with an explicit "not collected" state on pre-prio databases); PROTOCOL/KNOWN_ISSUES declarations changed in the same batch (G12-g bilingual lock).
 - P0 compatibility: after DSH 0.2.2-rc.5 removed agentTeams `tryMembership`/`listMembers`, the team board and metrics degrade to an explicit "not collected" state instead of pretending to have data (see KNOWN_ISSUES / README known-issue line).
