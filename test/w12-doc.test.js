@@ -552,8 +552,12 @@ test('P4-1 判定表：待发布期 registry 已见该版本 ⇒ 必判 mismatch
 
 test('P4-2 接线：门禁 C14d 必须调 decideNpmTruth 且按其 result 分流（不许内联自 declared）', { timeout: 120_000 }, () => {
   const gate = readFileSync(GATE_PATH, 'utf8')
-  assert.match(gate, /import \{ decideNpmTruth \} from '\.\/lib\/npm-truth\.mjs'/, '门禁必须 import 判定纯函数（否则判定表与实跑脱钩）')
-  assert.match(gate, /const verdict = decideNpmTruth\(\{ pkgVersion, pendingWord, headNote, reachable: latest !== null, latest \}\)/, 'pending 分支必须把三轴真值交给纯函数判')
+  // 2026-12-08（C14d 稳定性修复）：登记口径——探测直连 registry，判定交 lib/registry-probe.mjs 的 decideRegistryTruth；
+  // npm-truth.mjs 仍是「待发布是否过期」的规则源，但 C14d 的接线点已换成直连探测（不得再用 npm CLI）
+  assert.match(gate, /import \{ probeRegistry, decideRegistryTruth \} from '\.\.\/lib\/registry-probe\.mjs'/, '门禁必须 import 直连探测与判定纯函数')
+  assert.match(gate, /decideRegistryTruth\(\{ pkgVersion, pendingWord, headNote, probe \}\)/, 'C14d 必须把探测结果交给判定纯函数')
+  assert.match(gate, /probeRegistry\(\{ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 \}\)/, 'C14d 必须走直连探测（8s+1 重试）')
+  assert.doesNotMatch(gate, /spawnSync\('npm'/, 'C14d 不得再用 npm CLI（实测单次 78–79s，8s 预算必超时 ⇒ 发布闸不可复现）')
   assert.match(gate, /if \(verdict\.result === 'mismatch'\)/, 'mismatch 必须按 verdict 分流到 fail（红）')
   // C21：豁免登记表必须含 C14d（Lead 15:14 ②：代码不得自 declared SKIP）
   const skips = JSON.parse(readFileSync(join(TREE, 'criteria', 'expected-skips.json'), 'utf8'))

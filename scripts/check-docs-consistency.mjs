@@ -14,6 +14,7 @@ import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 // B2（2026-12-07 ②）：发布声明判定拆成纯函数（判定表可单测、门禁只取数+接线，避免「只有真发布才验得了」）
 import { decideNpmTruth } from './lib/npm-truth.mjs'
+import { probeRegistry, decideRegistryTruth } from '../lib/registry-probe.mjs'  // 2026-12-08：C14d 改直连（npm CLI 单次 78s，8s 预算必超时）
 import { guardArgs } from './lib/args-guard.mjs'
 import { checkC19 } from './lib/docs-time-fields.mjs'
 
@@ -396,9 +397,12 @@ const PAIRS = [
 // ③ RED_DOUBLE_VERDICT：SKIP 结论登记表——输出前与 checks 按名对账，同名既 SKIP 又 PASS ⇒ 直接红。
 const skipNames = new Set()
 const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.error : console.log)('SKIP ' + name + ' (' + detail + ')') }
-// ---------- C14d npm 真值（P2/B1 2026-12-06）：声明已发布 ⇒ registry 问真值，问不到 = 未检不装绿 ----------
+// ---------- C14d npm 真值（P2/B1 2026-12-06；2026-12-08 直连修复）：声明已发布 ⇒ registry 问真值，问不到 = 未检不装绿 ----------
+// 稳定性修复（Lead 2026-12-08 09:55 派单）：原先用 npm CLI（实测单次 78–79s，curl 同 URL 1.3s），8s 预算必然超时
+// ⇒ 同一树同一命令时红时绿（发布闸不可复现）。改为直连 registry HTTP(S)（lib/registry-probe.mjs，8s + 1 次重试，共 ≤~17s）。
+// 三态保持：可解析 ⇒ ok/mismatch（按版本真值）；超时/不可达/不可解析 ⇒ UNVERIFIED（rc=2，不装绿）；--json 的 npmTruth 字段语义不变。
 {
-  const c14dName = 'C14d npm truth (registry 对账已发布声明)'
+  const c14dName = C14D_NAME
   const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'
   const pkgName = JSON.parse(read('package.json')).name
   const pkgVersion = JSON.parse(read('package.json')).version  // P2：C14d 在 C14 块外，版本自取（块间局部不得跨用）
@@ -406,6 +410,10 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
   // 待发布版本在 registry 必然缺席，属预期而非「声明与事实不符」；release 线发布后状态词转已发布，本判据自动恢复对账。
   const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\]\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
   const pendingWord = /待发布|未发布|未单独发布/.test(headNote)
+  const probe = npmTruthArg === 'off'
+    ? null
+    : await probeRegistry({ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 })
+  const probeNote = probe === null ? '' : ('registry ' + (probe.via || 'https') + ' elapsed=' + probe.elapsedMs + 'ms attempts=' + probe.attempts + (probe.error ? ' err=' + probe.error : ''))
   if (npmTruthArg === 'off') {
     npmTruthResult = 'off'
     checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (用户显式 --npm-truth=off; 知情跳过真值检查)' })
@@ -414,19 +422,14 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
     // ②（Lead 2026-12-07 15:14）：待发布豁免不是代码自说自话——必须登记 criteria/expected-skips.json；
     // 且发布后必须失效：只要 registry 能看到 latest === pkgVersion，待发布声明即过期，直接红（仍 skip 即红）。
     const expectedSkip = isExpectedSkip(c14dName, PENDING_MISSING)
-    let latest = null
-    try {
-      const rp = spawnSync('npm', ['view', pkgName, 'version', '--json', '--registry', registryBase], { encoding: 'utf8', timeout: 8000, maxBuffer: 1024 * 1024 })
-      const out = String(rp.stdout || '').trim()
-      if (rp.status === 0 && out !== '') { try { const parsed = JSON.parse(out); latest = typeof parsed === 'string' ? parsed : (parsed && parsed.version) || null } catch {} }
-    } catch {}
-    const verdict = decideNpmTruth({ pkgVersion, pendingWord, headNote, reachable: latest !== null, latest })
+    const latest = probe.reachable && probe.latest ? probe.latest : null  // 仅用于 detail 展示
+    const verdict = decideRegistryTruth({ pkgVersion, pendingWord, headNote, probe })
     if (verdict.result === 'mismatch') {
       npmTruthResult = 'mismatch'
       fail(c14dName, verdict.reason)  // 发布后守门（②）：registry 已见该版本 ⇒ 待发布声明过期，豁免失效
     } else if (expectedSkip) {
       npmTruthResult = 'pending'
-      checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + pkgVersion + ' 不做 registry 对账——CHANGELOG 状态词: ' + headNote.trim() + '；已登记 ' + expectedSkipsPath + '；registry latest=' + (latest === null ? '未取到' : latest) + ')' })
+      checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + pkgVersion + ' 不做 registry 对账——CHANGELOG 状态词: ' + headNote.trim() + '；已登记 ' + expectedSkipsPath + '；registry latest=' + (latest === null ? '未取到' : latest) + '；' + probeNote + ')' })
       noteSkip(c14dName, PENDING_MISSING)
     } else {
       npmTruthResult = 'na'
@@ -434,41 +437,17 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
       noteSkip(c14dName, '缺对象:白名单登记（待发布豁免未登记）')
     }
   } else {
-    // npm view --json --registry <base>：rc=0+JSON ⇒ 可达（ok/mismatch 按声明对账）；E404 ⇒ mismatch；网络/超时 ⇒ na（UNVERIFIED）
-    const r = spawnSync('npm', ['view', pkgName, 'version', 'dist-tags', 'versions', '--json', '--registry', registryBase], { encoding: 'utf8', timeout: 8000, maxBuffer: 8 * 1024 * 1024 })  // P2：字段版（实测 631B；全量 packument 超 1MB 默认 maxBuffer 致截断炸）
-    const err = String(r.stderr || '')
-    if (r.status === 0 && r.stdout && r.stdout.trim().startsWith('{')) {
-      try {
-        const d = JSON.parse(r.stdout)
-        const latest = (d['dist-tags'] && d['dist-tags'].latest) || null
-        // npm --json 的 versions 是字符串数组（实测）；兼容对象形态以防 npm 输出变化
-        const has = !!(d.versions && (Array.isArray(d.versions) ? d.versions.includes(pkgVersion) : !!d.versions[pkgVersion]))
-        if (has) {
-          npmTruthResult = 'ok'
-          ok(c14dName + ' (npm latest=' + latest + '；声明 ' + pkgVersion + ' 在 registry versions——真已发布)')
-        } else {
-          npmTruthResult = 'mismatch'
-          fail(c14dName, '声明已发布 ' + pkgVersion + '，registry versions 无此版本（latest=' + latest + '）——文档敢说已发布，registry 说没有')
-        }
-      } catch {        npmTruthResult = 'na'
-        checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; 输出不可解析——预算 5s 内未取得真值，走 P1 四态)' })
-        noteSkip(c14dName, '缺对象:npm registry 可达性（registry 输出不可解析）')
-      }
-    } else if (err.includes('E404')) {
+    const verdict = decideRegistryTruth({ pkgVersion, pendingWord, headNote, probe })
+    if (verdict.result === 'ok') {
+      npmTruthResult = 'ok'
+      ok(c14dName + ' (' + verdict.reason + '；' + probeNote + ')')
+    } else if (verdict.result === 'mismatch') {
       npmTruthResult = 'mismatch'
-      fail(c14dName, 'npm 无此包: ' + pkgName + '（声明已发布与 registry 事实不符）')
-    } else if (r.error && r.error.code === 'ETIMEDOUT') {
-      npmTruthResult = 'na'
-      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; npm view 超预算——真值未检，走 P1 四态)' })
-      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 超预算）')
-    } else if (err) {
-      npmTruthResult = 'na'
-      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; ' + err.split('\n')[0].slice(0, 60) + '——真值未检，走 P1 四态)' })
-      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 不可达）')
+      fail(c14dName, verdict.reason + '；' + probeNote)
     } else {
       npmTruthResult = 'na'
-      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:npm registry 可达性; 无结构化输出——真值未检，走 P1 四态)' })
-      noteSkip(c14dName, '缺对象:npm registry 可达性（npm view 无结构化输出）')
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (' + verdict.reason + '；' + probeNote + ')' })
+      noteSkip(c14dName, '缺对象:npm registry 可达性（直连 registry 未取得真值）')
     }
   }
 }
