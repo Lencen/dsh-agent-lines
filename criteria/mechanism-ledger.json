@@ -1057,10 +1057,10 @@
       ],
       "reverse": [
         {
-          "case": "删 needsRecovery/deprecatedAction -> 实测 J-NR-a 必红",
+          "case": "删兼容位赋值（out.needsRecovery/out.deprecatedAction）-> 实测 J-NR-a 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
           "how": "DSH_NEEDS_RECOVERY_REVERSE=1 node --test test/w20-needs-recovery.test.js",
-          "expect": "仅 J-NR-a 红"
+          "expect": "J-NR-a 红（源码面对象形态断言）"
         },
         {
           "case": "已恢复分支带兼容位 -> 实测 J-NR-b 必红",

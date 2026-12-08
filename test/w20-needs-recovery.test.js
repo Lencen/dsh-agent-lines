@@ -73,9 +73,9 @@ const call = (h, name, args) => h.tools.invoke(name, args, { agent: h.agentFor('
 
 function mutateIndex(src) {
   if (reverseMode === '1') {
-    const anchor = "      const out = { line: label, lifecycle: row.lifecycle, action: 'needsRecovery', reasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }"
+    const anchor = "      if (compatReverse !== '1') { out.needsRecovery = true; out.deprecatedAction = 'needsRestart'; out.legacyReasonCode = legacyReasonCode }"
     assert.equal(src.split(anchor).length - 1, 1, 'R-NR-1 反向锚必须唯一命中')
-    return src.replace(anchor, "      const out = { line: label, lifecycle: row.lifecycle, action: 'needsRecovery',")
+    return src.replace(anchor, "      if (false) { /* R-NR-1：删兼容位赋值 */ }")
   }
   if (reverseMode === '2') {
     const anchor = "        return { line: label, lifecycle: row.lifecycle, action: 'none', status: 'online', already: true, sessionId: row.session_id }"
@@ -99,8 +99,8 @@ function mutateIndex(src) {
 test('J-NR-a 源码面：needsRecovery 分支必带 action/needsRecovery/deprecatedAction/legacyReasonCode', () => {
   const src = mutateIndex(readFileSync(join(ROOT, 'lib', 'index.js'), 'utf8'))
   assert.match(src, /action: 'needsRecovery'/, 'J-NR-a：action 必须是 needsRecovery')
-  assert.ok(/needsRecovery: true|needsRecovery = true/.test(src), 'J-NR-a：必须带 needsRecovery:true；反向 1 删掉即红')
-  assert.ok(/deprecatedAction: 'needsRestart'|deprecatedAction = 'needsRestart'/.test(src), 'J-NR-a：必须带兼容位 deprecatedAction:needsRestart')
+  assert.match(src, /out\.needsRecovery = true/, 'J-NR-a：必须带 needsRecovery:true（实现形态 out.needsRecovery = true；反向 1 删掉即红）')
+  assert.match(src, /out\.deprecatedAction = 'needsRestart'/, 'J-NR-a：必须带兼容位 deprecatedAction=needsRestart（反向 1 删掉即红）')
   assert.match(src, /legacyReasonCode/, 'J-NR-a：必须带 legacyReasonCode')
 })
 

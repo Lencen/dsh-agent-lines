@@ -36,3 +36,10 @@ J-RS-b 实测：{"unbound":"session-missing","gone":"session-missing","oop":"ses
 - 反向 1（`DSH_RECOVERY_COMPAT_REVERSE=1` 删兼容位）⇒ 红原文：`J-NR-e2e：needsRecovery 必须 true（反向 1 删兼容位即红）`。
 - 反向 2（`=2` lease hint 改劝 rebind）⇒ 红原文：`J-RS-e2e：lease-missing 的 hint 不得劝 rebind（反向 2 即红）；实际="Session 可用但本实例没有有效租约：先 line_rebind(line, oldSessionId) 绑回再试"`。
 - 口径：这两条与 ④a 的 J-ST-a-3 一起构成「端到端三件套」——源码面断言防「源码被改」，端到端防「源码在、运行时没接上」。
+
+## 判据退化修复（QA 21:47：R-NR-1 在 b484c60 不再红）
+
+- 根因：兼容位实现从「单行字面量」改成 `const out = {...}` + `if (compatReverse !== '1') { out.needsRecovery = true; ... }` 后，R-NR-1 的变异锚仍指旧字面量行（命中 1 次但删的是对象首行），而 J-NR-a 的断言接受 `needsRecovery = true` 第二分支 ⇒ 变异后仍绿（假绿）。
+- 修法：R-NR-1 锚改到赋值行 `if (compatReverse !== '1') { out.needsRecovery = true; out.deprecatedAction = 'needsRestart'; out.legacyReasonCode = legacyReasonCode }`（hits===1），J-NR-a 改为严格断言 `out.needsRecovery = true` 与 `out.deprecatedAction = 'needsRestart'`（只认实现形态，避免误命中）。
+- 修复后实测：`DSH_NEEDS_RECOVERY_REVERSE=1 node --test test/w20-needs-recovery.test.js` ⇒ rc=1，红原文 `J-NR-a：必须带 needsRecovery:true（实现形态 out.needsRecovery = true；反向 1 删掉即红）`；正向 8/8 rc=0。
+- 教训：判据断言不能同时接受「实现形态」与「旧形态」两个分支——旧形态分支会在变异后成为假绿的通道。
