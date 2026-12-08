@@ -404,6 +404,7 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
 {
   const c14dName = C14D_NAME
   const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'
+  if (process.env.DSH_DEBUG_BASE === '1') console.error('DBG_CHILD_BASE=' + registryBase)
   const pkgName = JSON.parse(read('package.json')).name
   const pkgVersion = JSON.parse(read('package.json')).version  // P2：C14d 在 C14 块外，版本自取（块间局部不得跨用）
   // B2（0.15.2）：package 版本若在 CHANGELOG.md 标注为待发布/未发布态（C20 词表），不做 registry 对账——

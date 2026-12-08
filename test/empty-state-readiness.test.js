@@ -504,6 +504,9 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   // B2（2026-12-07）：门禁新增依赖 scripts/lib/npm-truth.mjs（判定纯函数）——镜像必须同拷，否则 import 失败、没有总结行（F11 红根因）
   mkdirSync(join(EXPORT_TREE, 'scripts', 'lib'), { recursive: true })
   cpSync(join(ROOT, 'scripts', 'lib', 'npm-truth.mjs'), join(EXPORT_TREE, 'scripts', 'lib', 'npm-truth.mjs'))
+  // 2026-12-08：门禁 C14d 改直连后新增依赖 lib/registry-probe.mjs——镜像同样必须同拷，否则 import 失败（F11/F14 假红根因）
+  mkdirSync(join(EXPORT_TREE, 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'lib', 'registry-probe.mjs'), join(EXPORT_TREE, 'lib', 'registry-probe.mjs'))
   // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
   cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
   // P3/P4 连锁：导出树 CHANGELOG 双文是 0.15.0 包原配——不能整拷源仓 0.15.1 版（会与 package=0.15.0 在 C5/C6b 错配），
@@ -538,7 +541,7 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
     }
     writeFileSync(pe, txt)
   }
-  const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
+  const res = spawnSync('node', [exported, '--npm-truth=off'], { encoding: 'utf8', timeout: 150_000 })  // 2026-12-08：镜像用例不依赖公网/不测 npm 真值（测 C14b SKIP 与双结论），显式 off 让 C14d 确定性跳过
   const line = (res.stdout || '').split('\n').find((l) => l.startsWith('DOCS_CONSISTENCY:'))
   assert.ok(line, '必须有 DOCS_CONSISTENCY 总结行\n' + (res.stdout || '').slice(-600))
   // ②：C14b SKIP（无 git tag available）必然存在 => 结论必须 PASS_WITH_SKIPS（反向 mode10 退回裸 PASS 后此断言红）
@@ -583,9 +586,12 @@ test('F14 ③ 同一 check 名既 SKIP 又 PASS -> RED DOUBLE_VERDICT（Lead 18:
   // B2（2026-12-07）：同 F11——门禁依赖 npm-truth.mjs，镜像缺它会 import 失败（F14 红根因）
   mkdirSync(join(EXPORT_TREE, 'scripts', 'lib'), { recursive: true })
   cpSync(join(ROOT, 'scripts', 'lib', 'npm-truth.mjs'), join(EXPORT_TREE, 'scripts', 'lib', 'npm-truth.mjs'))
+  // 2026-12-08：门禁 C14d 改直连后新增依赖 lib/registry-probe.mjs——镜像同样必须同拷，否则 import 失败（F11/F14 假红根因）
+  mkdirSync(join(EXPORT_TREE, 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'lib', 'registry-probe.mjs'), join(EXPORT_TREE, 'lib', 'registry-probe.mjs'))
   writeFileSync(exported, broken)
   try {
-    const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
+    const res = spawnSync('node', [exported, '--npm-truth=off'], { encoding: 'utf8', timeout: 150_000 })  // 2026-12-08：镜像用例不依赖公网/不测 npm 真值（测 C14b SKIP 与双结论），显式 off 让 C14d 确定性跳过
     assert.equal(res.status, 1, '③ 双结论必须红（无对账时 rc=0 双行并存 = A 改前形态）\n' + (res.stdout || '').slice(-500))
     assert.match(res.stdout, /FAIL RED DOUBLE_VERDICT C14b release claims match tag/, '③ 必须点名 C14b（反向 mode18 删对账后此断言红）')
   } finally {

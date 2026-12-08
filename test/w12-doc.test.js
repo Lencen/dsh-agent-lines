@@ -200,6 +200,40 @@ test.after(() => {
   for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
 })
 
+// 2026-12-08：本地桩 registry（G-P2-a 用）——固定 packument，去掉公网依赖（直连探测与 npm CLI 都认这个基址）。
+async function startLocalRegistry() {
+  const http = await import('node:http')
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ name: 'dsh-agent-lines', 'dist-tags': { latest: '0.15.1' }, versions: { '0.14.4': { version: '0.14.4' }, '0.15.1': { version: '0.15.1' } } }))
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  return { base: 'http://127.0.0.1:' + server.address().port, close: () => new Promise((r) => server.close(r)) }
+}
+
+// 2026-12-08：异步门禁（同进程本地桩 registry 用）——spawnSync 会阻塞事件循环，同进程 HTTP 桩无法应答，
+// 表现为子进程连得上却等不到响应（实测 2×8s 超时）。凡「测试内起桩 + 跑门禁」必须用本函数。
+const require = (await import('node:module')).createRequire(import.meta.url)
+
+function gateAsync(tree, extraEnv) {
+  return new Promise((resolve, reject) => {
+    const { spawn } = require('node:child_process')
+    const child = spawn(process.execPath, ['scripts/check-docs-consistency.mjs', '--json'], { cwd: tree, env: extraEnv ? { ...process.env, ...extraEnv } : process.env })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (d) => { stdout += String(d) })
+    child.stderr.on('data', (d) => { stderr += String(d) })
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('gateAsync timeout')) }, 600_000)
+    child.on('error', (error) => { clearTimeout(timer); reject(error) })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      let payload = null
+      try { payload = JSON.parse(stdout.slice(stdout.indexOf('{'))) } catch {}
+      resolve({ status: code, payload, raw: stdout + stderr })
+    })
+  })
+}
+
 function gate(tree, extraEnv) {
   const run = spawnSync(process.execPath, ['scripts/check-docs-consistency.mjs', '--json'], { cwd: tree, encoding: 'utf8', timeout: 600_000, env: extraEnv ? { ...process.env, ...extraEnv } : process.env })
   // S11：被信号杀（run.status === null）不得当成红，也不得当成绿 —— 显式判不可判。
@@ -340,7 +374,7 @@ function applyP2Mutation(dir) {
   writeFileSync(g1, gs.replace(m.from, () => m.to))
 }
 
-test('G-P2-a 版本三处同假值 9.9.9（现有判据已知洞）⇒ C14d 必点名 mismatch（不许静默绿）', { timeout: 600_000 }, () => {
+test('G-P2-a 版本三处同假值 9.9.9（现有判据已知洞）⇒ C14d 必点名 mismatch（不许静默绿）', { timeout: 600_000 }, async () => {
   const dir = localTmp('agent-lines-p2-a-')
   copyTree(dir)
   applyP2Mutation(dir)
@@ -356,7 +390,10 @@ test('G-P2-a 版本三处同假值 9.9.9（现有判据已知洞）⇒ C14d 必�
     assert.equal(s2.split(from).length - 1, 1, '版本锚必须唯一命中: ' + f)
     writeFileSync(p, s2.replace(from, () => to))
   }
-  const result = gate(dir)
+  // 2026-12-08（C14d 直连修复）：去掉公网依赖——本地桩 registry 明确只有 0.14.4/0.15.1 ⇒ 9.9.9 必 mismatch（可复现）
+  const stub = await startLocalRegistry()
+  let result
+  try { result = await gateAsync(dir, { DSH_NPM_REGISTRY: stub.base }) } finally { await stub.close() }
   const c14d = (result.payload?.checks ?? []).find(c => c.name.includes('C14d'))
   assert.equal(c14d?.pass, false, 'C14d 必须红（mismatch）——文档说 9.9.9 已发布、registry 无此版本；现有判据全绿的已知洞必须被 C14d 点名；' + JSON.stringify(c14d))
   assert.match(String(c14d?.detail ?? ''), /9\.9\.9/, 'C14d 必须点名假版本号')
