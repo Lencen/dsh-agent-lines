@@ -1009,19 +1009,19 @@
           "case": "recoverable 恒 false -> 实测 J-ST-b 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
           "how": "DSH_STATUS_FIELDS_REVERSE=1 node --test test/w19-status-fields.test.js",
-          "expect": "仅 J-ST-b 红"
+          "expect": "红集=[\"J-ST-b\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "previousSessionIds 只取最后一次 -> 实测 J-ST-a-2 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
           "how": "DSH_STATUS_FIELDS_REVERSE=2 node --test test/w19-status-fields.test.js",
-          "expect": "J-ST-a-2 红"
+          "expect": "红集=[\"J-ST-a-2\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "cwd 回填调用方路径 -> 实测 J-ST-a-2 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
           "how": "DSH_STATUS_FIELDS_REVERSE=3 node --test test/w19-status-fields.test.js",
-          "expect": "J-ST-a-2 红"
+          "expect": "红集=[\"J-ST-a-2\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "端到端反向：只取最后一次 rebind / cwd 回填调用方路径 -> 实测 J-ST-a-3 必红",
@@ -1060,13 +1060,13 @@
           "case": "删兼容位赋值（out.needsRecovery/out.deprecatedAction）-> 实测 J-NR-a 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
           "how": "DSH_NEEDS_RECOVERY_REVERSE=1 node --test test/w20-needs-recovery.test.js",
-          "expect": "J-NR-a 红（源码面对象形态断言）"
+          "expect": "红集=[\"J-NR-a\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "已恢复分支带兼容位 -> 实测 J-NR-b 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
           "how": "DSH_NEEDS_RECOVERY_REVERSE=2 node --test test/w20-needs-recovery.test.js",
-          "expect": "仅 J-NR-b 红"
+          "expect": "红集=[\"J-NR-b\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "out-of-process 判成 gone -> 实测 J-RS-a 必红",
@@ -1212,31 +1212,31 @@
           "case": "live 返回伪值 -> 实测 J-API-b 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
           "how": "DSH_API_STATUS_REVERSE=1 node --test test/w22-api-status.test.js",
-          "expect": "仅 J-API-b 红"
+          "expect": "红集=[\"J-API-b\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "请求路径写库 -> 实测 J-API-d 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
           "how": "DSH_API_STATUS_REVERSE=2 node --test test/w22-api-status.test.js",
-          "expect": "仅 J-API-d 红"
+          "expect": "红集=[\"J-API-d\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "放行非 GET -> 实测 J-API-a 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
           "how": "DSH_API_STATUS_REVERSE=3 node --test test/w22-api-status.test.js",
-          "expect": "仅 J-API-a 红"
+          "expect": "红集=[\"J-API-a\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "pending/lastActivityAt/lease/counts 恒空 -> 实测 J-API-c 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
           "how": "DSH_API_STATUS_REVERSE=5 node --test test/w22-api-status.test.js",
-          "expect": "对应 J-API-c / J-API-e 红"
+          "expect": "红集=[\"J-API-c\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         },
         {
           "case": "去掉 2s 超时 -> 实测 J-API-e 必红",
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
           "how": "DSH_API_STATUS_TIMEOUT_REVERSE=1 node --test --test-name-pattern='J-API-e 2s' test/w22-api-status.test.js",
-          "expect": "对应 J-API-c / J-API-e 红"
+          "expect": "红集=[\"J-API-e\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         }
       ]
     }

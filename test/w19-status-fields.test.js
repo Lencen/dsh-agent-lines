@@ -47,9 +47,9 @@ function mutateTools(src) {
   }
   if (reverseMode === '3') {
     // 反向 3：cwd 回填调用方路径（不读持久化 header）
-    const anchor = "? ((await persistence.stat(line.session_id))?.header?.cwd ?? null)"
+    const anchor = ": ((await persistence.stat(line.session_id))?.header?.cwd ?? null)"
     assert.equal(src.split(anchor).length - 1, 1, 'R-ST-3 反向锚必须唯一命中')
-    return src.replace(anchor, '? (process.cwd() as any)')  // R-ST-3：回填调用方路径
+    return src.replace(anchor, ': (process.cwd())')  // R-ST-3：回填调用方路径
   }
   return src
 }

@@ -43,3 +43,18 @@ J-RS-b 实测：{"unbound":"session-missing","gone":"session-missing","oop":"ses
 - 修法：R-NR-1 锚改到赋值行 `if (compatReverse !== '1') { out.needsRecovery = true; out.deprecatedAction = 'needsRestart'; out.legacyReasonCode = legacyReasonCode }`（hits===1），J-NR-a 改为严格断言 `out.needsRecovery = true` 与 `out.deprecatedAction = 'needsRestart'`（只认实现形态，避免误命中）。
 - 修复后实测：`DSH_NEEDS_RECOVERY_REVERSE=1 node --test test/w20-needs-recovery.test.js` ⇒ rc=1，红原文 `J-NR-a：必须带 needsRecovery:true（实现形态 out.needsRecovery = true；反向 1 删掉即红）`；正向 8/8 rc=0。
 - 教训：判据断言不能同时接受「实现形态」与「旧形态」两个分支——旧形态分支会在变异后成为假绿的通道。
+
+## P2 红集登记（Lead 02:03 预核：红集多于登记）
+
+| 模式 | 实测红集（与 criteria/reverse-red-sets.json 完全相等） |
+|---|---|
+| `DSH_NEEDS_RECOVERY_REVERSE=1` | [`J-NR-a`] |
+| `DSH_NEEDS_RECOVERY_REVERSE=2` | [`J-NR-b`] |
+| `DSH_NEEDS_RECOVERY_REVERSE=5` | [`J-NR-a`] |
+| `DSH_NEEDS_RECOVERY_REVERSE=6` | [`J-NR-a`, `J-NR-b`] |
+| `DSH_RECOVERY_CODE_REVERSE=1` | [`J-RS-a`, `J-RS-e2e`] |
+| `DSH_RECOVERY_CODE_REVERSE=2` | [`J-RS-b`, `J-RS-e2e`] |
+| `DSH_RECOVERY_COMPAT_REVERSE=1` | [`J-NR-e2e`, `J-RS-b`, `J-RS-c`, `J-RS-e2e`] |
+| `DSH_RECOVERY_COMPAT_REVERSE=2` | [`J-RS-e2e`] |
+
+口径：同一变异连带红 e2e 用例属正常（e2e 与源码面共用实现），但**必须逐条登记**；w23 J-RED-a 用「集合完全相等」钉住，禁止靠备注糊。
