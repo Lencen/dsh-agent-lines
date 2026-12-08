@@ -54,7 +54,7 @@
 | `childPreset` | string | `standard` | DSH agent preset for created lines |
 | `transport` | string | `sqlite` | `sqlite` or `memory` (in-memory SQLite; proves the transport seam and keeps tests instant) |
 
-## 3. Tool contracts (28 tools)
+## 3. Tool contracts (29 tools)
 
 Manager-only unless noted. "Delivered" = peer messages addressed to the calling line.
 
@@ -77,6 +77,7 @@ Manager-only unless noted. "Delivered" = peer messages addressed to the calling 
 | `line_hibernate` | manager | `line`, `reason?` | Park an idle line: stop delivery, release the lease, keep Session/history; inbound delivery and outbound sends return `LINE_HIBERNATING` |
 | `line_wake` | manager | `line`, `reason?` | Wake a hibernating line: re-acquire the lease, resume delivery, same Session; retired lines cannot be woken | **0.16.0 起**：未醒着时返回 `action:'needsRecovery'` + `needsRecovery:true`（兼容位 `deprecatedAction:'needsRestart'` 一版）；`reasonCode` 四码 `session-unbound` / `session-gone` / `session-out-of-process` / `lease-missing`（兼容位 `legacyReasonCode` 一版）。
 | `line_restart` | manager | `line`, `reason?` | Rebuild a line whose Session is gone or whose lease is not held: creates a NEW Session for the same label, re-acquires the lease, restarts delivery, carries queued messages over; already awake -> `action:"none"` (`already:true`); wake = same Session, restart = new Session, old Session kept |
+| `line_recover` | manager | `line`, `allowRestart?`（默认 false）, `reason?` | One-call recovery ladder: awake -> `none`; hibernating -> `resumed`; this Session on disk -> `rebound` (context preserved); previous Session on disk -> `rebound`; only rebuild left -> `restarted` when `allowRestart:true`, otherwise `action:'none'` + `blocked:'restart-not-allowed'` (**does not throw**). Returns `contextPreserved` / `needsHandoff` / `workspace{attached,workspaceId}` / `reasonCode` / `previousSessionIds`. **两步用法**：先 `line_recover({line})` 看 `blocked`/`needsHandoff`，确认可丢上下文再 `line_recover({line, allowRestart:true})` |
 
 > **`line_restart` 三个坑（0.15.3 小说反馈）**：① **新 Session 无上下文**——对团队而言等于换了个「小白」，旧 Session 的对话记忆不会跟过来（对用户要先说清）；② **不继承 workspace**——新 Session 没有 cwd 绑定，看板/工作区会显示「未分组」，需重新 `line_create` 时带的 `workspace`/`cwd` 或手动补；③ **必须补交接**——重启后先发一条交接消息（目标/当前进度/未完成项/关键文件路径），否则对方从零猜。**能绑回就不要重启**：旧 Session 还活着时优先 `line_rebind(line, oldSessionId)`（上下文保留）。
 | `line_rebind` | manager | `line`, `sessionId`（**可传该线的 oldSessionId**）, `migrate?`, `force?` | Point label at another Session. **典型用例：Session 断了但没销毁时，用 oldSessionId 绑回原 Session —— 上下文（turns/tokens/记忆）保留**；优先于 `line_restart`，见 PROTOCOL「needsRestart ≠ 只能 restart」 |

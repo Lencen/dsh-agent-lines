@@ -200,6 +200,9 @@ Three time-ish fields are often mistaken for one; they are not:
 | `LINE_HIBERNATING` | The target line is hibernating (0.10.0+); call `line_wake` before sending |
 | `LINE_MANAGER_HIBERNATE_UNSUPPORTED` | The manager line cannot be hibernated |
 | `LINE_MANAGER_RESTART_UNSUPPORTED` | The manager line cannot be restarted (switch roots with `line_handover_manager` and `create:true`; one root per instance) |
+| `LINE_MANAGER_RECOVER_UNSUPPORTED` | The manager line cannot be recovered with `line_recover` (use `line_claim_manager` or `line_handover_manager`; one root per instance) |
+
+- `LINE_MANAGER_RECOVER_UNSUPPORTED`：manager 线不能用 `line_recover`（沿用 `line_claim_manager`），0.16.0 起。
 | `LINE_INVALID_LIFECYCLE` | Invalid lifecycle value (only active/hibernating/retired/rebinding) |
 | `LINE_CAPABILITY_MISSING` | The running profile lacks a required DSH capability (see line_status.capabilities) |
 | `LINE_CLAIM_DISABLED` | allowClaim is false |

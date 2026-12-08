@@ -192,6 +192,9 @@ line_move_workspace({ line, workspace }) 把已有线 Session 挂到已有工作
 | LINE_HIBERNATING | 目标线处于休眠（0.10.0+）；先 `line_wake` 再发送 |
 | LINE_MANAGER_HIBERNATE_UNSUPPORTED | manager 线不可休眠 |
 | LINE_MANAGER_RESTART_UNSUPPORTED | manager 线不可重启（换根用 `line_handover_manager` 且 `create:true`；每实例只有一个根） |
+| LINE_MANAGER_RECOVER_UNSUPPORTED | manager 线不可用 `line_recover`（换根用 `line_claim_manager` 或 `line_handover_manager`；每实例只有一个根） |
+
+- `LINE_MANAGER_RECOVER_UNSUPPORTED`：manager 线不能用 `line_recover`（沿用 `line_claim_manager`），0.16.0 起。
 | LINE_INVALID_LIFECYCLE | 非法 lifecycle 值（只允许 active/hibernating/retired/rebinding） |
 | LINE_CAPABILITY_MISSING | 运行 profile 缺少所需的 DSH 能力（见 line_status.capabilities） |
 | LINE_CLAIM_DISABLED | allowClaim 为 false |

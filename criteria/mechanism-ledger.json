@@ -1081,6 +1081,107 @@
           "expect": "仅 J-RS-b 红"
         }
       ]
+    },
+    {
+      "id": "m-line-recover",
+      "name": "line_recover 一键恢复（七级阶梯 / 四值 action / blocked / 上下文与交接）",
+      "contract": "{line, allowRestart?=false}；阶梯：醒着持租约 none / 休眠 resumed / 本行 Session 在盘 rebound / 上一代在盘 rebound / 只能重建且未授权 none+blocked / 授权 restarted；返回 contextPreserved、needsHandoff、workspace{attached,workspaceId}、blocked、message、previousSessionIds",
+      "criteria": [
+        "test/w21-line-recover.test.js"
+      ],
+      "observability": [
+        "line_recover",
+        "contextPreserved",
+        "needsHandoff",
+        "restart-not-allowed",
+        "workspaceFallback"
+      ],
+      "boundaries": [
+        "manager 线不支持",
+        "retired 线",
+        "只能在盘 Session 恢复",
+        "取不到旧 cwd"
+      ],
+      "fallback": "取不到旧 Session cwd 时空建 Session 并返回 workspace.attached:false + workspaceFallback:true（不伪造归组）",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "跳过醒着阶梯 -> 实测 J-RC-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=1 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-a 红"
+        },
+        {
+          "case": "跳过盘上 Session 阶梯 -> 实测 J-RC-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=2 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-b 红"
+        },
+        {
+          "case": "未授权改为抛错 -> 实测 J-RC-c 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=3 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-c 红（LINE_LEASE_HELD）"
+        },
+        {
+          "case": "restarted 时 needsHandoff 恒 false -> 实测 J-RC-d 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=4 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-d 红"
+        }
+      ]
+    },
+    {
+      "id": "tool:line_recover",
+      "name": "line_recover 工具（一键恢复阶梯）",
+      "contract": "同 m-line-recover：{line, allowRestart?=false} 七级阶梯，返回 action/contextPreserved/needsHandoff/workspace/blocked/message",
+      "criteria": [
+        "test/w21-line-recover.test.js"
+      ],
+      "observability": [
+        "line_recover",
+        "recoverLine",
+        "contextPreserved"
+      ],
+      "boundaries": [
+        "manager 线不支持",
+        "retired 线",
+        "只能重建时需 allowRestart"
+      ],
+      "fallback": "未授权返回 blocked 而非抛错；取不到旧 cwd 返回 workspaceFallback",
+      "docs": [
+        "AGENTS.md",
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": [
+        {
+          "case": "跳过醒着阶梯 -> 实测 J-RC-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=1 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-a 红"
+        },
+        {
+          "case": "跳过盘上 Session 阶梯 -> 实测 J-RC-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=2 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-b 红"
+        },
+        {
+          "case": "未授权改为抛错 -> 实测 J-RC-c 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=3 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-c 红（LINE_LEASE_HELD）"
+        },
+        {
+          "case": "restarted 时 needsHandoff 恒 false -> 实测 J-RC-d 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=4 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-d 红"
+        }
+      ]
     }
   ]
 }
