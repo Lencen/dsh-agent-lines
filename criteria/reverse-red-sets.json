@@ -1,26 +1,241 @@
 {
   "comment": "0.16.0 反向红集登记表（P2 修复）：每个反向开关/模式必须红出的用例名集合，由 test/w23-reverse-red-sets.test.js 逐条真跑比对——红集与登记必须完全相等（多红=漏登记，少红=判据退化）。新增模式必须在此登记。",
   "sets": [
-    { "id": "w19-status-fields-reverse-1", "file": "test/w19-status-fields.test.js", "env": { "DSH_STATUS_FIELDS_REVERSE": "1" }, "expect": ["J-ST-b"] },
-    { "id": "w19-status-fields-reverse-2", "file": "test/w19-status-fields.test.js", "env": { "DSH_STATUS_FIELDS_REVERSE": "2" }, "expect": ["J-ST-a-2"] },
-    { "id": "w19-status-fields-reverse-3", "file": "test/w19-status-fields.test.js", "env": { "DSH_STATUS_FIELDS_REVERSE": "3" }, "expect": ["J-ST-a-2"] },
-    { "id": "w20-needs-recovery-reverse-1", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_NEEDS_RECOVERY_REVERSE": "1" }, "expect": ["J-NR-a"] },
-    { "id": "w20-needs-recovery-reverse-2", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_NEEDS_RECOVERY_REVERSE": "2" }, "expect": ["J-NR-b"] },
-    { "id": "w20-needs-recovery-reverse-5", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_NEEDS_RECOVERY_REVERSE": "5" }, "expect": ["J-NR-a"] },
-    { "id": "w20-needs-recovery-reverse-6", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_NEEDS_RECOVERY_REVERSE": "6" }, "expect": ["J-NR-a", "J-NR-b"] },
-    { "id": "w20-recovery-code-reverse-1", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_RECOVERY_CODE_REVERSE": "1" }, "expect": ["J-RS-a", "J-RS-e2e"] },
-    { "id": "w20-recovery-code-reverse-2", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_RECOVERY_CODE_REVERSE": "2" }, "expect": ["J-RS-b", "J-RS-e2e"] },
-    { "id": "w20-recovery-compat-reverse-1", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_RECOVERY_COMPAT_REVERSE": "1" }, "expect": ["J-NR-e2e", "J-RS-b", "J-RS-c", "J-RS-e2e"] },
-    { "id": "w20-recovery-compat-reverse-2", "file": "test/w20-needs-recovery.test.js", "env": { "DSH_RECOVERY_COMPAT_REVERSE": "2" }, "expect": ["J-RS-e2e"] },
-    { "id": "w21-recover-reverse-1", "file": "test/w21-line-recover.test.js", "env": { "DSH_RECOVER_REVERSE": "1" }, "expect": ["J-RC-a"] },
-    { "id": "w21-recover-reverse-2", "file": "test/w21-line-recover.test.js", "env": { "DSH_RECOVER_REVERSE": "2" }, "expect": ["J-RC-b"] },
-    { "id": "w21-recover-reverse-3", "file": "test/w21-line-recover.test.js", "env": { "DSH_RECOVER_REVERSE": "3" }, "expect": ["J-RC-c"] },
-    { "id": "w21-recover-reverse-4", "file": "test/w21-line-recover.test.js", "env": { "DSH_RECOVER_REVERSE": "4" }, "expect": ["J-RC-d"] },
-    { "id": "w22-api-status-reverse-1", "file": "test/w22-api-status.test.js", "env": { "DSH_API_STATUS_REVERSE": "1" }, "expect": ["J-API-b"] },
-    { "id": "w22-api-status-reverse-2", "file": "test/w22-api-status.test.js", "env": { "DSH_API_STATUS_REVERSE": "2" }, "expect": ["J-API-d"] },
-    { "id": "w22-api-status-reverse-3", "file": "test/w22-api-status.test.js", "env": { "DSH_API_STATUS_REVERSE": "3" }, "expect": ["J-API-a"] },
-    { "id": "w22-api-status-reverse-4", "file": "test/w22-api-status.test.js", "env": { "DSH_API_STATUS_REVERSE": "4" }, "expect": ["J-API-f"] },
-    { "id": "w22-api-status-reverse-5", "file": "test/w22-api-status.test.js", "env": { "DSH_API_STATUS_REVERSE": "5" }, "expect": ["J-API-c"] },
-    { "id": "w22-api-status-timeout-reverse", "file": "test/w22-api-status.test.js", "env": { "DSH_API_STATUS_TIMEOUT_REVERSE": "1" }, "expect": ["J-API-e"] }
+    {
+      "id": "w19-status-fields-reverse-1",
+      "file": "test/w19-status-fields.test.js",
+      "env": {
+        "DSH_STATUS_FIELDS_REVERSE": "1"
+      },
+      "expect": [
+        "J-ST-b"
+      ]
+    },
+    {
+      "id": "w19-status-fields-reverse-2",
+      "file": "test/w19-status-fields.test.js",
+      "env": {
+        "DSH_STATUS_FIELDS_REVERSE": "2"
+      },
+      "expect": [
+        "J-ST-a-2"
+      ]
+    },
+    {
+      "id": "w19-status-fields-reverse-3",
+      "file": "test/w19-status-fields.test.js",
+      "env": {
+        "DSH_STATUS_FIELDS_REVERSE": "3"
+      },
+      "expect": [
+        "J-ST-a-2"
+      ]
+    },
+    {
+      "id": "w20-needs-recovery-reverse-1",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_NEEDS_RECOVERY_REVERSE": "1"
+      },
+      "expect": [
+        "J-NR-a"
+      ]
+    },
+    {
+      "id": "w20-needs-recovery-reverse-2",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_NEEDS_RECOVERY_REVERSE": "2"
+      },
+      "expect": [
+        "J-NR-b"
+      ]
+    },
+    {
+      "id": "w20-needs-recovery-reverse-5",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_NEEDS_RECOVERY_REVERSE": "5"
+      },
+      "expect": [
+        "J-NR-a"
+      ]
+    },
+    {
+      "id": "w20-needs-recovery-reverse-6",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_NEEDS_RECOVERY_REVERSE": "6"
+      },
+      "expect": [
+        "J-NR-a",
+        "J-NR-b"
+      ]
+    },
+    {
+      "id": "w20-recovery-code-reverse-1",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_RECOVERY_CODE_REVERSE": "1"
+      },
+      "expect": [
+        "J-RS-a",
+        "J-RS-e2e"
+      ]
+    },
+    {
+      "id": "w20-recovery-code-reverse-2",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_RECOVERY_CODE_REVERSE": "2"
+      },
+      "expect": [
+        "J-RS-b",
+        "J-RS-e2e"
+      ]
+    },
+    {
+      "id": "w20-recovery-compat-reverse-1",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_RECOVERY_COMPAT_REVERSE": "1"
+      },
+      "expect": [
+        "J-NR-e2e",
+        "J-RS-b",
+        "J-RS-c",
+        "J-RS-e2e"
+      ]
+    },
+    {
+      "id": "w20-recovery-compat-reverse-2",
+      "file": "test/w20-needs-recovery.test.js",
+      "env": {
+        "DSH_RECOVERY_COMPAT_REVERSE": "2"
+      },
+      "expect": [
+        "J-RS-e2e"
+      ]
+    },
+    {
+      "id": "w21-recover-reverse-1",
+      "file": "test/w21-line-recover.test.js",
+      "env": {
+        "DSH_RECOVER_REVERSE": "1"
+      },
+      "expect": [
+        "J-RC-a"
+      ]
+    },
+    {
+      "id": "w21-recover-reverse-2",
+      "file": "test/w21-line-recover.test.js",
+      "env": {
+        "DSH_RECOVER_REVERSE": "2"
+      },
+      "expect": [
+        "J-RC-b"
+      ]
+    },
+    {
+      "id": "w21-recover-reverse-3",
+      "file": "test/w21-line-recover.test.js",
+      "env": {
+        "DSH_RECOVER_REVERSE": "3"
+      },
+      "expect": [
+        "J-RC-c"
+      ]
+    },
+    {
+      "id": "w21-recover-reverse-4",
+      "file": "test/w21-line-recover.test.js",
+      "env": {
+        "DSH_RECOVER_REVERSE": "4"
+      },
+      "expect": [
+        "J-RC-d"
+      ]
+    },
+    {
+      "id": "w22-api-status-reverse-1",
+      "file": "test/w22-api-status.test.js",
+      "env": {
+        "DSH_API_STATUS_REVERSE": "1"
+      },
+      "expect": [
+        "J-API-b"
+      ]
+    },
+    {
+      "id": "w22-api-status-reverse-2",
+      "file": "test/w22-api-status.test.js",
+      "env": {
+        "DSH_API_STATUS_REVERSE": "2"
+      },
+      "expect": [
+        "J-API-d"
+      ]
+    },
+    {
+      "id": "w22-api-status-reverse-3",
+      "file": "test/w22-api-status.test.js",
+      "env": {
+        "DSH_API_STATUS_REVERSE": "3"
+      },
+      "expect": [
+        "J-API-a"
+      ]
+    },
+    {
+      "id": "w22-api-status-reverse-4",
+      "file": "test/w22-api-status.test.js",
+      "env": {
+        "DSH_API_STATUS_REVERSE": "4"
+      },
+      "expect": [
+        "J-API-f"
+      ]
+    },
+    {
+      "id": "w22-api-status-reverse-5",
+      "file": "test/w22-api-status.test.js",
+      "env": {
+        "DSH_API_STATUS_REVERSE": "5"
+      },
+      "expect": [
+        "J-API-c"
+      ]
+    },
+    {
+      "id": "w22-api-status-timeout-reverse",
+      "file": "test/w22-api-status.test.js",
+      "env": {
+        "DSH_API_STATUS_TIMEOUT_REVERSE": "1"
+      },
+      "expect": [
+        "J-API-e"
+      ]
+    },
+    {
+      "id": "w19-status-fields-runtime-reverse-2",
+      "file": "test/w19-status-fields.test.js",
+      "env": {
+        "DSH_STATUS_FIELDS_RUNTIME_REVERSE": "2"
+      },
+      "expect": [
+        "J-ST-a-3"
+      ]
+    },
+    {
+      "id": "w19-status-fields-runtime-reverse-3",
+      "file": "test/w19-status-fields.test.js",
+      "env": {
+        "DSH_STATUS_FIELDS_RUNTIME_REVERSE": "3"
+      },
+      "expect": [
+        "J-ST-a-3"
+      ]
+    }
   ]
 }

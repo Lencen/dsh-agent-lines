@@ -28,7 +28,7 @@ function runMode(entry) {
   return { rc: r.status, reds, out }
 }
 
-test('J-RED-a 21 个反向模式的实测红集必须与登记表完全相等', { timeout: 3_600_000 }, () => {
+test('J-RED-a 全部反向模式的实测红集必须与登记表完全相等（表驱动，条数=registry.sets.length）', { timeout: 3_600_000 }, () => {
   const diffs = []
   for (const entry of registry.sets) {
     const expect = [...entry.expect].sort()
@@ -39,5 +39,5 @@ test('J-RED-a 21 个反向模式的实测红集必须与登记表完全相等', 
     if (!same) diffs.push(entry.id + ': 登记=' + JSON.stringify(expect) + ' 实测=' + JSON.stringify(reds) + ' 尾=' + out.slice(-160).replace(/\n/g, ' '))
   }
   assert.deepEqual(diffs, [], 'J-RED-a：红集与登记必须完全相等；差异=' + JSON.stringify(diffs))
-  console.log('J-RED-a 实测：' + registry.sets.length + ' 个模式红集全部与登记相等')
+  console.log('J-RED-a 实测：' + registry.sets.length + ' 个模式红集全部与登记相等（条数由登记表驱动，改表即改覆盖）')
 })

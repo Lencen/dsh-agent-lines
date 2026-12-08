@@ -1028,6 +1028,18 @@
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
           "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=2|3 node --test test/w19-status-fields.test.js",
           "expect": "J-ST-a-3 红（实际 [\"sess-c\"] / 调用方路径）"
+        },
+        {
+          "case": "RUNTIME_REVERSE=2（运行时面：cwd 回填/只取最后一次）-> 实测 J-ST-a-3 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=2 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-a-3\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "RUNTIME_REVERSE=3（运行时面：cwd 回填/只取最后一次）-> 实测 J-ST-a-3 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=3 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-a-3\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
         }
       ]
     },
