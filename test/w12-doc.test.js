@@ -196,6 +196,21 @@ function prepareTree() {
 
 const TREE = prepareTree()
 
+// 2026-12-08（0.15.3 首项）：发布态自适应探针——版本 + CHANGELOG 该版本节头状态词（C20 词表）。
+// 用途：P4-2 / R-C15 / R-C21 不再写死「待发布态」，两态各自断言（已发布态全链必须 rc=0，回退待发布态仍绿）。
+function releaseState(tree = TREE) {
+  const pkgVersion = JSON.parse(readFileSync(join(tree, 'package.json'), 'utf8')).version
+  const changelog = readFileSync(join(tree, 'CHANGELOG.md'), 'utf8')
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const head = changelog.match(new RegExp('^## ' + esc(pkgVersion) + ' *[（(]([^)）]*)[)）]', 'm'))
+  const headNote = head ? head[1] : ''
+  const pending = /待发布|未发布|未单独发布/.test(headNote)
+  const versions = [...changelog.matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((m) => m[1])
+  const prevReleased = versions.find((v) => v !== pkgVersion) ?? null
+  return { pkgVersion, headNote, pending, prevReleased }
+}
+
+
 test.after(() => {
   for (const dir of tmpDirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ } }
 })
@@ -381,9 +396,9 @@ test('G-P2-a 版本三处同假值 9.9.9（现有判据已知洞）⇒ C14d 必�
   // B2（0.15.2）：夹具锚随主仓版本演进 0.15.1→0.15.2（package.json / zh / en 三处版本锚必须同步升级——
 // 版本字面锚漂移=夹具断言 0 命中必红，历史教训 P2-B1 施工期 0.15.0→0.15.1 同款）。9.9.9 无 CHANGELOG 节头 ⇒ pendingWord=false ⇒ 走对账 ⇒ registry 无 9.9.9 ⇒ mismatch。
   for (const [f, from, to] of [
-    ['package.json', '"version": "0.15.2"', '"version": "9.9.9"'],
-    ['docs/index.html', '最新版本：<b>v0.15.2</b>', '最新版本：<b>v9.9.9</b>'],
-    ['docs/en/index.html', 'Latest version: <b>v0.15.2</b>', 'Latest version: <b>v9.9.9</b>'],
+    ['package.json', '"version": "' + releaseState(TREE).pkgVersion + '"', '"version": "9.9.9"'],
+    ['docs/index.html', '最新版本：<b>v' + releaseState(TREE).pkgVersion + '</b>', '最新版本：<b>v9.9.9</b>'],
+    ['docs/en/index.html', 'Latest version: <b>v' + releaseState(TREE).pkgVersion + '</b>', 'Latest version: <b>v9.9.9</b>'],
   ]) {
     const p = join(dir, f)
     const s2 = readFileSync(p, 'utf8')
@@ -404,7 +419,7 @@ test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmT
   const dir = localTmp('agent-lines-p2-b-')
   copyTree(dir)
   applyP2Mutation(dir)
-  // B2（0.15.2）：待发布期 C14d 走待发布豁免（不问 registry），na 路径在本夹具测不到——
+  // 0.15.3：收敛态按 releaseState 现取（版本与当前发布都不写死），先翻成已发布态再测 na
   // 夹具把状态改成「已发布且版本一致」的收敛态以测 na：CHANGELOG 去掉待发布词（中英同改保 C20），
   // package 版本与 README「当前发布」同设为 CHANGELOG 首节版本，并把 README 里限定到 0.15.2 的「待发布」字样去掉（C7）。
   { const zh = join(dir, 'CHANGELOG.md'); const z = readFileSync(zh, 'utf8'); if (z.includes('，待发布')) writeFileSync(zh, z.replace('，待发布', '')) }
@@ -412,12 +427,16 @@ test('G-P2-b registry 不可达（等价断网）⇒ UNVERIFIED rc=2 + json npmT
   {
     const zhPath = join(dir, 'README.md')
     let t = readFileSync(zhPath, 'utf8')
-    t = t.replace('当前发布：v0.15.1', '当前发布：v0.15.2').replace('当前发布 `0.15.1`', '当前发布 `0.15.2`')
+    // 0.15.3：按状态探针现取（不写死版本）——把「当前发布」改到当前 package 版本，并清掉待发布词
+    const st = releaseState(dir)
+    t = t.split('当前发布：v' + st.prevReleased).join('当前发布：v' + st.pkgVersion)
+    t = t.split('当前发布 `' + st.prevReleased + '`').join('当前发布 `' + st.pkgVersion + '`')
     t = t.split('待发布').join('')  // 收敛态：整词清掉（精确括号正则随文案漂移，实测栽过）
     writeFileSync(zhPath, t)
     const enPath = join(dir, 'README.en.md')
     let u = readFileSync(enPath, 'utf8')
-    u = u.replace('Current release: v0.15.1', 'Current release: v0.15.2').replace('Current release `0.15.1`', 'Current release `0.15.2`')
+    u = u.split('Current release: v' + st.prevReleased).join('Current release: v' + st.pkgVersion)
+    u = u.split('Current release `' + st.prevReleased + '`').join('Current release `' + st.pkgVersion + '`')
     u = u.split('pending release').join('')  // 同上（en）
     // docs/*.md 同批收敛：C7 也扫 docs（发布序列文档本身会写「待发布」这个流程词），收敛态必须全域无此词
     for (const name of readdirSync(join(dir, 'docs'))) {
@@ -588,19 +607,31 @@ test('P4-1 判定表：待发布期 registry 已见该版本 ⇒ 必判 mismatch
 })
 
 test('P4-2 接线：门禁 C14d 必须调 decideNpmTruth 且按其 result 分流（不许内联自 declared）', { timeout: 120_000 }, () => {
-  const gate = readFileSync(GATE_PATH, 'utf8')
+  const gateSrc = readFileSync(GATE_PATH, 'utf8')
   // 2026-12-08（C14d 稳定性修复）：登记口径——探测直连 registry，判定交 lib/registry-probe.mjs 的 decideRegistryTruth；
   // npm-truth.mjs 仍是「待发布是否过期」的规则源，但 C14d 的接线点已换成直连探测（不得再用 npm CLI）
-  assert.match(gate, /import \{ probeRegistry, decideRegistryTruth \} from '\.\.\/lib\/registry-probe\.mjs'/, '门禁必须 import 直连探测与判定纯函数')
-  assert.match(gate, /decideRegistryTruth\(\{ pkgVersion, pendingWord, headNote, probe \}\)/, 'C14d 必须把探测结果交给判定纯函数')
-  assert.match(gate, /probeRegistry\(\{ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 \}\)/, 'C14d 必须走直连探测（8s+1 重试）')
-  assert.doesNotMatch(gate, /spawnSync\('npm'/, 'C14d 不得再用 npm CLI（实测单次 78–79s，8s 预算必超时 ⇒ 发布闸不可复现）')
-  assert.match(gate, /if \(verdict\.result === 'mismatch'\)/, 'mismatch 必须按 verdict 分流到 fail（红）')
-  // C21：豁免登记表必须含 C14d（Lead 15:14 ②：代码不得自 declared SKIP）
+  assert.match(gateSrc, /import \{ probeRegistry, decideRegistryTruth \} from '\.\.\/lib\/registry-probe\.mjs'/, '门禁必须 import 直连探测与判定纯函数')
+  assert.match(gateSrc, /decideRegistryTruth\(\{ pkgVersion, pendingWord, headNote, probe \}\)/, 'C14d 必须把探测结果交给判定纯函数')
+  assert.match(gateSrc, /probeRegistry\(\{ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 \}\)/, 'C14d 必须走直连探测（8s+1 重试）')
+  assert.doesNotMatch(gateSrc, /spawnSync\('npm'/, 'C14d 不得再用 npm CLI（实测单次 78–79s，8s 预算必超时 ⇒ 发布闸不可复现）')
+  assert.match(gateSrc, /if \(verdict\.result === 'mismatch'\)/, 'mismatch 必须按 verdict 分流到 fail（红）')
+  // C21 / C14d 豁免：**两态自适应**（0.15.3 首项）——待发布期必须登记；已发布期必须已清理（残留即红）
+  const state = releaseState(TREE)
   const skips = JSON.parse(readFileSync(join(TREE, 'criteria', 'expected-skips.json'), 'utf8'))
-  const c14dEntry = (skips.skips || []).find((s) => s && String(s.check).includes('C14d') && s.missing === '待发布版本')
-  assert.ok(c14dEntry, 'expected-skips.json 必须登记 C14d（check+missing+reason）；实际=' + JSON.stringify((skips.skips || []).map((s) => [s.check, s.missing])))
-  assert.ok(String(c14dEntry.reason || '').length > 10, 'C14d 登记条目必须写明 reason（为什么可以跳过）')
+  const c14dEntries = (skips.skips || []).filter((x) => x && String(x.check).includes('C14d') && x.missing === '待发布版本')
+  if (state.pending) {
+    assert.equal(c14dEntries.length, 1, 'P4-2 待发布态：expected-skips.json 必须恰登记 1 条 C14d；实际=' + JSON.stringify((skips.skips || []).map((x) => [x.check, x.missing])))
+    assert.ok(String(c14dEntries[0].reason || '').length > 10, 'P4-2 待发布态：C14d 登记条目必须写明 reason（为什么可以跳过）')
+  } else {
+    assert.equal(c14dEntries.length, 0, 'P4-2 已发布态：待发布豁免必须已清理（残留即红）；实际=' + JSON.stringify(c14dEntries))
+  }
+  const doc = gate(TREE)
+  const c21 = (doc.payload?.checks ?? []).find((c) => String(c.name).includes('C21'))
+  assert.equal(c21?.pass, true, 'P4-2：C21 两态都必须绿；实际=' + JSON.stringify(c21))
+  if (!state.pending) {
+    const c14d = (doc.payload?.checks ?? []).find((c) => String(c.name).includes('C14d'))
+    assert.ok(!/^SKIP-EXPECTED/.test(String(c14d?.detail || '')), 'P4-2 已发布态：C14d 不得再 SKIP-EXPECTED（发布后必须真值对账）；实际=' + JSON.stringify(c14d))
+  }
 })
 
 test('P4-3 反向：纯函数改回「待发布一律 pending」⇒ P4-1 的 mismatch 断言必红', { timeout: 120_000 }, async (t) => {
@@ -624,20 +655,25 @@ test('P4-3 反向：纯函数改回「待发布一律 pending」⇒ P4-1 的 mis
 // 三条都真跑门禁子进程并断言 FAIL 明细与红原文，不只给绿面。
 // ============================================================================
 
-test('R-C15 待发布期「当前发布」写错上一个已发布版本 ⇒ C15 必红（放宽带得出反例）', { timeout: 600_000 }, () => {
+test('R-C15 两态：「当前发布」写错版本 ⇒ C15 必红（锚按现取版本自适应，不写死 0.15.1）', { timeout: 600_000 }, () => {
+  const state = releaseState(TREE)
+  const expected = state.pending ? state.prevReleased : state.pkgVersion
+  assert.ok(expected, 'R-C15：先要能算出该态应有的「当前发布」版本')
   const dir = localTmp('agent-lines-r-c15-')
   copyTree(dir)
   const zh = join(dir, 'README.md')
   const before = readFileSync(zh, 'utf8')
-  assert.equal(before.split('当前发布：v0.15.1').length - 1, 1, 'R-C15 锚必须唯一命中 README.md')
-  writeFileSync(zh, before.replace('当前发布：v0.15.1', '当前发布：v0.15.0'))  // 故意写错上一个已发布版本
+  const anchor = '当前发布：v' + expected
+  assert.equal(before.split(anchor).length - 1, 1, 'R-C15 锚必须唯一命中 README.md（' + anchor + '）')
+  const wrong = state.prevReleased && state.prevReleased !== expected ? state.prevReleased : '0.0.1'
+  writeFileSync(zh, before.replace(anchor, '当前发布：v' + wrong))
   const result = gate(dir)
   const c15 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C15'))
   assert.equal(c15?.pass, false, 'R-C15：C15 必红；实际=' + JSON.stringify(c15))
-  assert.match(String(c15?.detail ?? ''), /README\.md: 0\.15\.0（expect 0\.15\.1/, 'R-C15：必须点名「写的是 0.15.0、应为 0.15.1」；实际=' + JSON.stringify(c15?.detail))
-  console.log('R-C15 红原文: ' + String(c15?.detail))
+  const detail = String(c15?.detail ?? '')
+  assert.ok(detail.includes('README.md: ' + wrong + '（expect ' + expected), 'R-C15：必须点名「写的是 ' + wrong + '、应为 ' + expected + '」；实际=' + detail)
+  console.log('R-C15 红原文（' + (state.pending ? '待发布态' : '已发布态') + '）: ' + detail)
 })
-
 test('R-C7 非紧邻待发布版本号的行写裸「待发布」⇒ C7 必红（收窄后仍能咬陈旧标记）', { timeout: 600_000 }, () => {
   const dir = localTmp('agent-lines-r-c7-')
   copyTree(dir)
@@ -674,4 +710,53 @@ test('R-C21 删 expected-skips 任一条（C14d）⇒ C21 必红 + C14d 落 UNVE
   assert.match(String(c14d?.detail ?? ''), /UNVERIFIED \(缺对象:白名单登记/, 'R-C21 反：C14d 必须落 UNVERIFIED（不装绿）；实际=' + JSON.stringify(c14d?.detail))
   console.log('R-C21 红原文: ' + String(c21?.detail))
   console.log('R-C21 C14d 态: ' + String(c14d?.detail))
+})
+
+// ============================================================================
+// P6（0.15.3 首项）：**两态都必须绿**——用「状态词副本」把当前树翻成另一态，再跑同一批判据。
+//   ① 已发布态副本（CHANGELOG 中英同改「已发布」+ README 当前发布改到当前版本 + 豁免清理）⇒ 三例必须绿；
+//   ② 状态词写错（只翻中英 CHANGELOG 不改 README）⇒ C15 必红（证明自适应不是「改宽到永远绿」）。
+// ============================================================================
+
+test('P6-1 已发布态副本：三例自适应后仍绿（翻状态词 + 当前发布改到本版 + 豁免清理）', { timeout: 900_000 }, () => {
+  const dir = localTmp('agent-lines-p6-1-')
+  copyTree(dir)
+  const state = releaseState(dir)
+  assert.equal(state.pending, true, 'P6-1 前提：主仓当前应为待发布态')
+  assert.ok(state.prevReleased, 'P6-1 前提：必须能算出上一个已发布版本')
+  // 翻成已发布态：CHANGELOG 中英同改（保 C20 同态）+ README 当前发布改到本版 + docs/index 一致 + 豁免清理
+  for (const [f, from, to] of [
+    ['CHANGELOG.md', '，待发布', '，已发布'],
+    ['CHANGELOG.en.md', ', pending release', ', released'],
+  ]) {
+    const p = join(dir, f); const s2 = readFileSync(p, 'utf8')
+    assert.ok(s2.includes(from), 'P6-1 锚必须命中 ' + f)
+    writeFileSync(p, s2.replace(from, () => to))
+  }
+  { const p = join(dir, 'README.md'); const s2 = readFileSync(p, 'utf8'); writeFileSync(p, s2.replace('当前发布：v' + state.prevReleased, '当前发布：v' + state.pkgVersion)) }
+  { const p = join(dir, 'README.en.md'); const s2 = readFileSync(p, 'utf8'); writeFileSync(p, s2.replace('Current release: v' + state.prevReleased, 'Current release: v' + state.pkgVersion)) }
+  { const p = join(dir, 'criteria', 'expected-skips.json'); const d = JSON.parse(readFileSync(p, 'utf8')); d.skips = d.skips.filter((x) => !(String(x.check).includes('C14d') || (String(x.check).includes('C14b') && x.missing === '待发布版本'))); writeFileSync(p, JSON.stringify(d, null, 2)) }
+  const st2 = releaseState(dir)
+  assert.equal(st2.pending, false, 'P6-1：副本必须已翻成已发布态')
+  // ① C15 在已发布态期望 README 当前发布 == package 版本；副本已改 ⇒ 绿
+  const r1 = gate(dir)
+  const c15 = (r1.payload?.checks ?? []).find((c) => String(c.name).includes('C15'))
+  assert.equal(c15?.pass, true, 'P6-1 已发布态：C15 必须绿（自适应）；实际=' + JSON.stringify(c15))
+  const c21 = (r1.payload?.checks ?? []).find((c) => String(c.name).includes('C21'))
+  assert.equal(c21?.pass, true, 'P6-1 已发布态：C21 必须绿（非待发布期无需登记）；实际=' + JSON.stringify(c21))
+  const c14d = (r1.payload?.checks ?? []).find((c) => String(c.name).includes('C14d'))
+  assert.ok(!/^SKIP-EXPECTED/.test(String(c14d?.detail || '')), 'P6-1 已发布态：C14d 不得再 SKIP-EXPECTED；实际=' + JSON.stringify(c14d))
+  console.log('P6-1 已发布态实测：' + String(c15?.name) + ' / ' + String(c21?.name))
+})
+
+test('P6-2 状态词写错（只翻 CHANGELOG 不改 README）⇒ C15 必红（自适应不是改宽到永远绿）', { timeout: 900_000 }, () => {
+  const dir = localTmp('agent-lines-p6-2-')
+  copyTree(dir)
+  for (const [f, from, to] of [['CHANGELOG.md', '，待发布', '，已发布'], ['CHANGELOG.en.md', ', pending release', ', released']]) {
+    const p = join(dir, f); const s2 = readFileSync(p, 'utf8'); assert.ok(s2.includes(from), 'P6-2 锚必须命中 ' + f); writeFileSync(p, s2.replace(from, () => to))
+  }
+  const r = gate(dir)
+  const c15 = (r.payload?.checks ?? []).find((c) => String(c.name).includes('C15'))
+  assert.equal(c15?.pass, false, 'P6-2：状态词翻已发布而 README 仍写上一版 ⇒ C15 必红；实际=' + JSON.stringify(c15))
+  console.log('P6-2 红原文: ' + String(c15?.detail))
 })

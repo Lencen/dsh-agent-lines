@@ -4,6 +4,10 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
+## 0.15.3 (2026-12-08, pending release)
+
+- Release-state adaptive criteria: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG head release marker (both released and pending trees must be green, each with a reverse).
+
 ## 0.15.2 (2026-12-08, released)
 
 - G12 urgent priority (default off, D1013): with `priority.enabled=false` (default) claim stays single-key FIFO (byte-identical to 0.15.1); when explicitly enabled: two-key ordering (prio tiers INTERRUPT|PRIORITY|NORMAL aligned with the platform), quota degradation (`urgent_throttled`), at-most-once aged jump (`starvation_jump`), and deduplicated consecutive-window alarms; additive `prio` column migration (SCHEMA_VERSION 16, NULL=NORMAL, no backfill); **starvation bound is self-DB only** (G12-c round form; end-to-end depends on external P1 ticket D914 and stays "pending re-verification"); the board also grows the two numbers (queued urgent / over-age normal, with an explicit "not collected" state on pre-prio databases); PROTOCOL/KNOWN_ISSUES declarations changed in the same batch (G12-g bilingual lock).

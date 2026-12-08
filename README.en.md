@@ -197,6 +197,10 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ## What each version adds (business scenarios)
 
+### 0.15.3
+
+- **Release-state adaptive criteria**: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG state word; both released and pending trees must stay green (each with a reverse), so a release no longer turns the gate red.
+
 ### 0.15.2
 
 - **G12 urgent priority (default off, D1013)**: `priority.enabled` controls claim ordering - default `false` stays byte-identical to 0.15.1 (single-key FIFO); enabled lets urgent (INTERRUPT/PRIORITY) and aged normal messages jump ahead while quotas and the at-most-once aged jump keep normal starvation bounded. The `prio` column lands via the SCHEMA_VERSION 16 additive migration (NULL=NORMAL, no backfill); unknown inbound values fall back to NORMAL with the platform-aligned three-tier vocabulary.
