@@ -82,6 +82,18 @@ function mutateIndex(src) {
     assert.equal(src.split(anchor).length - 1, 1, 'R-NR-2 反向锚必须唯一命中')
     return src.replace(anchor, "        return { line: label, lifecycle: row.lifecycle, action: 'none', status: 'online', already: true, sessionId: row.session_id, needsRecovery: true, deprecatedAction: 'needsRestart' }")
   }
+  if (reverseMode === '5') {
+    // Lead 指定反向：回退 action 名为 needsRestart
+    const a5 = "action: 'needsRecovery', needsRecovery: true, deprecatedAction: 'needsRestart'"
+    assert.equal(src.split(a5).length - 1, 1, 'R-NR-5 反向锚必须唯一命中')
+    return src.replace(a5, "action: 'needsRestart', needsRecovery: true, deprecatedAction: 'needsRestart'")
+  }
+  if (reverseMode === '6') {
+    // Lead 指定反向：只删 deprecatedAction（保留 needsRecovery）
+    const a6 = "deprecatedAction: 'needsRestart', "
+    assert.equal(src.split(a6).length - 1, 1, 'R-NR-6 反向锚必须唯一命中')
+    return src.replace(a6, "")
+  }
   return src
 }
 test('J-NR-a 源码面：needsRecovery 分支必带 action/needsRecovery/deprecatedAction/legacyReasonCode', () => {
