@@ -14,6 +14,21 @@
 └── 协议/ 复盘/ 公告/ 汇报/ 汇总/    # 可选
 ```
 
+## 1.5 技能归档（skills/，0.15.2 G9″）
+
+团队目录可增设 `skills/`：每份技能一个文件，命名 `skills/<topic>.md`（经验从 Lead 记忆变团队资产，只读、无自动沉淀流水线）。
+
+读取结果状态词（`lib/team-workspace.js` 的 `loadSkillArchive`，契约见 `schema/team-skills.v0_1.json`）：
+
+| status | 含义 | collected | 看板 |
+|---|---|---|---|
+| `ok` | 至少一份技能文件 | true | 显示数量（如「3」） |
+| `dir-missing` | `skills/` 不存在（节缺失，`missing: ["skills/"]`） | false | 「未采集」机检节点 |
+| `empty` | 目录存在但 0 份技能 | false | 「未采集」机检节点（**不是 0 条全绿**） |
+| `read-error` | 目录读取失败 | false | 「未采集」机检节点 |
+
+空态口径同 P1：`collected=false` 一律按「未采集」呈现（BD2Gap 机检节点），禁用 `|| 0` 兜底。判据 `test/w14-skills-archive.test.js`（G-G9-a/b/c/d + 反向 R-G9）。
+
 ## 2. 章程（角色卡）模板（v0）
 
 ```markdown

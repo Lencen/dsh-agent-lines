@@ -32,7 +32,8 @@
       "contract": "claim 前置条件持有效租约；BEGIN IMMEDIATE 内完成状态迁移，失败不改行",
       "criteria": [
         "test/claim-tool.test.js",
-        "test/crash-injection.test.js"
+        "test/crash-injection.test.js",
+        "test/w13-priority.test.js"
       ],
       "observability": [
         "leases",
@@ -48,7 +49,72 @@
       "docs": [
         "docs/ARCHITECTURE.md"
       ],
-      "reverse": []
+      "reverse": [
+        {
+          "id": "R-G12-1",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=1 node --test test/w13-priority.test.js",
+          "expect": "G12-a（co-red G12-b/G12-c/G12-f1：开启态四条全红，单键回归必然连坐）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "单键回归：enabled 分支退回 0.15.1 单键 FIFO -> 实测：G12-a（co-red G12-b/G12-c/G12-f1：开启态四条全红，单键回归必然连坐）"
+        },
+        {
+          "id": "R-G12-2",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=2 node --test test/w13-priority.test.js",
+          "expect": "G12-b",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "配额常量失效：quota 拉到极大，急件永不降级 -> 实测：G12-b"
+        },
+        {
+          "id": "R-G12-3",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=3 node --test test/w13-priority.test.js",
+          "expect": "G12-c",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "超龄插队分支删除：starvation_jump 记账面消失 -> 实测：G12-c"
+        },
+        {
+          "id": "R-G12-4",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=4 node --test test/w13-priority.test.js",
+          "expect": "G12-d",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "claim 不再记 claimed 事件：状态台账断裂 -> 实测：G12-d"
+        },
+        {
+          "id": "R-G12-5",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=5 node --test test/w13-priority.test.js",
+          "expect": "G12-e",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "词表一处变更：tools.js enum 自抄一份并塞第四档 URGENT -> 实测：G12-e"
+        },
+        {
+          "id": "R-G12-6",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=6 node --test test/w13-priority.test.js",
+          "expect": "G12-g",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "KNOWN_ISSUES 只改英文行：中文已关闭、英文仍不排期 -> 实测：G12-g"
+        },
+        {
+          "id": "R-G12-7",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=7 node --test test/w13-priority.test.js",
+          "expect": "G12-f1（co-red G12-a/G12-b）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "双键回滚：外层 ORDER BY 退回单键 created_at -> 实测：G12-f1（co-red G12-a/G12-b）"
+        },
+        {
+          "id": "R-G12-8",
+          "kind": "mutation",
+          "how": "DSH_W13_REVERSE=8 node --test test/w13-priority.test.js",
+          "expect": "G12-off 默认关闭断言",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G12.md",
+          "case": "priority.enabled 默认翻成 true：默认行为不再与 0.15.1 一致 -> 实测：G12-off 默认关闭断言"
+        }
+      ]
     },
     {
       "id": "m-dedupe",
@@ -141,6 +207,86 @@
         {
           "case": "白名单原因改成非白名单 -> 实测 FAIL (10/108)",
           "evidence": "docs/reverse-evidence/2026-11-27-REVERSE-EVIDENCE-0.14.3.md"
+        },
+        {
+          "case": "P1 UNVERIFIED 回写装绿 -> 实测 G-P1-a 必红（W12 not ok 5，docs 门禁 C14b SKIP 四态面）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P1-UNVERIFIED.md"
+        },
+        {
+          "case": "P1 exit 改回不看 unverified -> 实测 G-P1-a 必红（W12 not ok 5，docs 门禁四态面；empty-state exitCode 同族口径）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P1-UNVERIFIED.md"
+        },
+        {
+          "id": "R-P2-1-npm-truth-mismatch-as-ok",
+          "kind": "mutation",
+          "subject": "C14d npm 真值：registry 无此版本回写 ok（查不到当已发布）",
+          "how": "DSH_NPM_TRUTH_REVERSE=1 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P2-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P2-NPM-TRUTH.md"
+        },
+        {
+          "id": "R-P2-2-npm-truth-registry-local",
+          "kind": "mutation",
+          "subject": "C14d registry URL 退回本地不可达（不再问真值）",
+          "how": "DSH_NPM_TRUTH_REVERSE=2 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P2-a/c 必红（P3-D 次生红如实列；G-P2-b 同 na 形态不独红）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P2-NPM-TRUTH.md"
+        },
+        {
+          "id": "R-P3-1-state-word-compare-deleted",
+          "kind": "mutation",
+          "subject": "C20 状态词同态比对被删（一侧改了不再红）",
+          "how": "DSH_DOCS_STATE_WORD_REVERSE=1 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P3-a/b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P3-STATE-WORD.md"
+        },
+        {
+          "id": "R-P3-2-state-word-enum-opened",
+          "kind": "mutation",
+          "subject": "C20 词表放开+非法词映射装合法",
+          "how": "DSH_DOCS_STATE_WORD_REVERSE=2 node --test test/w12-doc.test.js",
+          "expect": "rc=1，G-P3-b 精确红（P3-D/C19/G-P2-c 不扰）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P3-STATE-WORD.md"
+        },
+        {
+          "id": "R-P4-1-lock-stale-branch-deleted",
+          "kind": "mutation",
+          "subject": "锁三支 stale 清理支被删（死 pid/僵尸白等复现）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=21 node --test test/empty-state-readiness.test.js",
+          "expect": "rc=1，F15/F16 白等形态独自红（F16b undecidable 支不受 stale 删影响仍绿）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P4-LOCK-HEALTH.md"
+        },
+        {
+          "id": "R-P5-1-lock-budget-merged",
+          "subject": "锁路预算并回总预算（解耦退步）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=22 node --test --test-name-pattern=F17",
+          "expect": "rc=1，F17-a 时序红（窗膨胀）+F17-b 静态红",
+          "kind": "mutation",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P5-BUDGET-SPLIT.md"
+        },
+        {
+          "id": "R-P5-2-port-budget-merged",
+          "subject": "端口路预算并回总预算（解耦退步）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=23 node --test --test-name-pattern=F17",
+          "expect": "rc=1，F17-b 精确红锚",
+          "kind": "mutation",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P5-BUDGET-SPLIT.md"
+        },
+        {
+          "id": "R-P6-24-empty-ratio-zero-fallback",
+          "kind": "mutation",
+          "subject": "空表比率兜回 0（0.00 装数复现）",
+          "how": "DSH_EMPTY_STATE_READINESS_REVERSE=24 node --test --test-name-pattern=F18",
+          "expect": "rc=1，F18 静态红锚独自红（E3.5 空表分支同口径把守）",
+          "evidence": "docs/reverse-evidence/2026-12-06-REVERSE-EVIDENCE-P6-EMPTY-SET-RATIO.md"
+        },
+        {
+          "id": "R-P2-3-unreachable-as-released",
+          "kind": "mutation",
+          "subject": "registry 不可达当已发布（na 装绿）",
+          "how": "DSH_NPM_TRUTH_REVERSE=3 node --test --test-name-pattern=G-P2-b",
+          "expect": "rc=1，G-P2-b 精确红（rc=2/UNVERIFIED/na 断言失守：不可达被装成 ok）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-B1-4FIX.md"
         }
       ]
     },
@@ -733,6 +879,70 @@
         "CHANGELOG.md"
       ],
       "reverse": []
+    },
+    {
+      "id": "m-skills-archive",
+      "name": "团队技能归档读取（G9″）",
+      "contract": "skills/<topic>.md 只读解析；status ∈ ok|dir-missing|empty|read-error；空集与缺节 collected=false（未采集，禁 0 条全绿）",
+      "criteria": [
+        "test/w14-skills-archive.test.js"
+      ],
+      "observability": [
+        "loadSkillArchive",
+        "dir-missing",
+        "collected",
+        "missing"
+      ],
+      "boundaries": [
+        "目录缺失",
+        "空目录",
+        "读取失败",
+        "无 teamRoot"
+      ],
+      "fallback": "缺节/空集一律看板显示「未采集」机检节点，不编造数量",
+      "docs": [
+        "docs/TEAM-WORKSPACE.md",
+        "schema/team-skills.v0_1.json"
+      ],
+      "reverse": [
+        {
+          "case": "R-G9 空目录映射成 [] 且判 PASS -> 实测 G-G9-c 必红（其余三条仍绿）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-G9-SKILLS.md",
+          "how": "DSH_SKILLS_ARCHIVE_REVERSE=1 node --test test/w14-skills-archive.test.js",
+          "expect": "仅 G-G9-c 红"
+        }
+      ]
+    },
+    {
+      "id": "m-delivery-rerun",
+      "name": "交付闸：两种复跑模式结论一致（F2 D 段）",
+      "contract": "同一被验物两种模式跑，归一化后的 VERDICT 名字集合必须相等；只比 rc 不算一致（0.15.1 已证 rc 相同不代表集合相同）",
+      "criteria": [
+        "test/w15-rerun-consistency.test.js"
+      ],
+      "observability": [
+        "normalizeVerdicts",
+        "compareVerdicts",
+        "NON_DETERMINISTIC"
+      ],
+      "boundaries": [
+        "两模式集合不同",
+        "rc 相同集合不同",
+        "被验物不存在",
+        "参数形态"
+      ],
+      "fallback": "集合不同一律 NON_DETERMINISTIC rc=1，不降级成 WARN",
+      "docs": [
+        "docs/PLAN-0.15.2.md"
+      ],
+      "reverse": [
+        {
+          "case": "R-F2 D 段退化成只比 rc -> 实测 G-F2-b 必红（rc 相同而集合不同 ⇒ 漏判）",
+          "evidence": "docs/reverse-evidence/2026-12-07-REVERSE-EVIDENCE-F2-RERUN.md",
+          "how": "DSH_RERUN_COMPARE_REVERSE=1 node --test test/w15-rerun-consistency.test.js",
+          "expect": "仅 G-F2-b 红"
+        }
+      ]
     }
   ]
 }

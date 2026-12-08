@@ -64,11 +64,19 @@
     if (synthetic) stages = DEFAULT_WF.map(function (n, i) { return { name: n, owner: null, output: null, status: 'todo', no: i + 1 } })
     var cur = g.currentStage || (stages.filter(function (s) { return s.status === 'doing' })[0] || {}).name || null
     var doneCount = stages.filter(function (s) { return s.status === 'done' }).length
-    var pct = stages.length ? Math.round(doneCount / stages.length * 100) : 0
-    var head = '<div class="bd-wf-head"><span class="bd-wf-progress-text">阶段 ' + doneCount + '/' + stages.length + '</span>' +
+    // P6：DEFAULT_WF 合成路径的比率不参与计数——synthetic 时 pct=null，进度文本出「未采集（示例）」，示例数字不得冒充真实百分比。
+    // P6 追加（B2 2026-12-07）：去掉不可达的「: 0」兜底——!synthetic ⇒ stages.length>0 恒真（synthetic 的唯一条件就是 stages.length===0），
+    // 留兜底等于给 P6c「比率 0 兜底必须登记」制造假命中；直接除，分母恒非 0。
+    var pct = synthetic ? null : Math.round(doneCount / stages.length * 100)
+    // P6 追加（B2 2026-12-07）：示例态绝不渲染百分比——synthetic 分支不输出 pct（progress 无 value 即不定态，文本显式「未采集」），
+    // 修前本行无条件拼 value="null" 与「null%」，与 P6「示例数字不得冒充真实百分比」冲突。
+    var progressHtml = synthetic
+      ? '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" max="100" aria-label="工作流进度 未采集"></progress><b class="num">' + window.BD2Gap.auto('D5', '进度', {}) + '</b></span>'  // SYNTHETIC_NO_PCT
+      : '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" value="' + pct + '" max="100" aria-label="工作流进度 ' + pct + '%"></progress><b class="num">' + pct + '%</b></span>'
+    var head = '<div class="bd-wf-head">' + (synthetic ? '<span class="bd-wf-progress-text">阶段 示例（不计进度）</span>' : '<span class="bd-wf-progress-text">阶段 ' + doneCount + '/' + stages.length + '</span>') +
       '<span class="bd-wf-cur">当前：' + esc(cur || window.BD2Gap.reason('D8')) + '</span>' +
       (synthetic ? '<span class="bd-badge bd-badge-warn">示例 · 待 TEAM.md 工作流</span>' : '') +
-      '<span class="bd-wf-progress"><progress class="bd-wf-progress-bar" value="' + pct + '" max="100" aria-label="工作流进度 ' + pct + '%"></progress><b class="num">' + pct + '%</b></span>' +
+      progressHtml +
       '<span class="bd-wf-scrollhint">横滑查看 ' + stages.length + ' 阶段 →</span></div>'
     var strip = stages.map(function (s, i) {
       var isCur = cur && s.name === cur
@@ -171,6 +179,28 @@
         ovKpi('L2 线任务', tasks == null ? ovNa() : String(tasks), '任务数（distinct taskRef）· 消息 ' + (msgs == null ? window.BD2Gap.reason('D8') : msgs + ' 条')) +
         ovKpi('L3 拆分任务', ovNa(), '官方 team-board.tasks 计数 · 无快照时' + window.BD2Gap.reason('D8') + '（KNOWN_ISSUES D5）') +
         ovKpi('异常 · 阻塞', alerts.byState ? String(alerts.list.length) : ovNa(), alerts.byState ? (alerts.list.length ? 'failed/blocked/expired + 线状态非 online' : '暂无异常') : 'lineTasks.byState 不可得')
+        + (function () {  // G12（B2 0.15.2 D1013）：看板两个数——队列急件数 / 普通超龄数；未采集一律显式，禁 0 兜底
+          var pq = (data && data.priorityQueue) || null
+          var na = window.BD2Gap.reason('D5')
+          var urgent = pq && pq.available && typeof pq.urgent === 'number' ? String(pq.urgent) : na
+          var over = pq && pq.available && typeof pq.overAge === 'number' ? String(pq.overAge) : na
+          var hint = !pq || !pq.available
+            ? 'prio 列未采集（0.15.1 及更早的库）'
+            : (pq.injected === false
+              ? 'priority 配置未注入看板（口径见 lib/priority-config.mjs 默认） · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟'
+              : 'priority.enabled=' + (pq.enabled ? 'true' : 'false') + ' · 超龄阈值 ' + Math.round((pq.windowMs || 0) / 60000) + ' 分钟')
+          return ovKpi('队列急件', urgent, 'queued 且 prio=INTERRUPT/PRIORITY · ' + hint) + ovKpi('普通超龄', over, 'queued 且 prio=NORMAL 且等待超阈值 · ' + hint)
+        })()
+        + (function () {  // G9″（B3 2026-12-07）：技能归档——空集/缺节一律「未采集」机检节点，不许当 0 条全绿
+          var tw = (data && data.teamWorkspace) || null
+          var sk = tw && tw.skills ? tw.skills : null
+          var st = sk ? String(sk.status || '') : 'dir-missing'
+          var n = sk && Array.isArray(sk.skills) ? sk.skills.length : 0
+          var okState = sk && sk.collected === true && st === 'ok'
+          var val = okState ? String(n) : window.BD2Gap.auto('D2', '技能归档', {})
+          var why = okState ? ('skills/ 下 ' + n + ' 份技能文件 · 状态 ok') : ('状态 ' + st + '｜空集与缺节按 D2 机检口径计，不得显示为 0 条')
+          return ovKpi('技能归档', val, why)
+        })()
     }
 
     if (linesEl) {

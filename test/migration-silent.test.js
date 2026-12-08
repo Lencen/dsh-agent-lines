@@ -32,13 +32,13 @@ const LEGACY_LINE_ID = AGENT + '#' + LEGACY_LINE
 const REVERSE_MUTATIONS = {
   1: {
     name: 'R-1 迁移块去掉 user_version 递增（保留 ALTER）',
-    from: "    this.db.exec('PRAGMA user_version = 15;')",
+    from: "    this.db.exec('PRAGMA user_version = ' + SCHEMA_VERSION + ';')",
     to: '    // R-1 变异：user_version 递增被删除，ALTER 保留',
   },
   3: {
     name: 'R-3 打开旧库时把 NULL 回填成 0',
-    from: "    this.db.exec('PRAGMA user_version = 15;')",
-    to: "    this.db.exec('PRAGMA user_version = 15;')\n"
+    from: "    this.db.exec('PRAGMA user_version = ' + SCHEMA_VERSION + ';')",
+    to: "    this.db.exec('PRAGMA user_version = ' + SCHEMA_VERSION + ';')\n"
       + "    // R-3 变异：把 NULL 回填成 0（J-M3 的旧行为）\n"
       + "    this.db.exec('UPDATE lines SET last_seen = 0 WHERE last_seen IS NULL')\n"
       + "    this.db.exec('UPDATE messages SET attempts = 0 WHERE attempts IS NULL')",
@@ -243,7 +243,7 @@ function createNullZeroFixture(dir) {
   return { dbPath }
 }
 
-test('(i) 旧库(v13)首次打开：ALTER 补齐 2 列且 user_version 13→15，旧行不丢', () => {
+test('(i) 旧库(v13)首次打开：ALTER 补齐 3 列且 user_version 13→16，旧行不丢', () => {
   const dir = newDir()
   const { dbPath } = createLegacyV13(dir)
   const before = snapshot(dbPath)
@@ -257,14 +257,17 @@ test('(i) 旧库(v13)首次打开：ALTER 补齐 2 列且 user_version 13→15�
   const store = run.value
   try {
     const alters = altersIn(run.log)
-    assert.equal(alters.length, 2, '首次打开必须恰好执行 2 条 ALTER（dedupe_digest / protocol_version），实际=' + JSON.stringify(alters.map(sql => sql.trim())))
+    // B2（0.15.2 G12）：v13→v16 需补 3 列——dedupe_digest、prio（additive，NULL=NORMAL）、protocol_version（顺序即迁移块书写顺序）。
+    assert.equal(alters.length, 3, '首次打开必须恰好执行 3 条 ALTER（dedupe_digest / prio / protocol_version），实际=' + JSON.stringify(alters.map(sql => sql.trim())))
     assert.match(alters[0], /ADD COLUMN dedupe_digest TEXT/, '第一条 ALTER 必须是 dedupe_digest')
-    assert.match(alters[1], /ADD COLUMN protocol_version TEXT NOT NULL DEFAULT '0.3'/, '第二条 ALTER 必须是 protocol_version')
+    assert.match(alters[1], /ADD COLUMN prio TEXT/, '第二条 ALTER 必须是 prio（G12 additive，不带 NOT NULL、不回填）')  // B2 0.15.2
+    assert.match(alters[2], /ADD COLUMN protocol_version TEXT NOT NULL DEFAULT '0.3'/, '第三条 ALTER 必须是 protocol_version')
 
     const after = snapshot(dbPath)
-    assert.equal(after.userVersion, 15, '迁移后 user_version 必须为 15，实际=' + after.userVersion)
+    assert.equal(after.userVersion, 16, '迁移后 user_version 必须为 16（B2 G12 SCHEMA_VERSION），实际=' + after.userVersion)
     assert.equal(after.messagesColumns.some(column => column.name === 'dedupe_digest'), true, '迁移后必须补上 dedupe_digest')
     assert.equal(after.messagesColumns.some(column => column.name === 'protocol_version'), true, '迁移后必须补上 protocol_version')
+    assert.equal(after.messagesColumns.some(column => column.name === 'prio'), true, '迁移后必须补上 prio（G12）')
     assert.equal(after.lineRows, before.lineRows, '迁移不得丢 line 行')
     assert.equal(after.messageRows, before.messageRows, '迁移不得丢 message 行')
 
@@ -279,14 +282,14 @@ test('(i) 旧库(v13)首次打开：ALTER 补齐 2 列且 user_version 13→15�
   }
 })
 
-test('(i) 同一 db 再打开一次：0 条 ALTER、table_info/sqlite_master 快照不变、user_version 仍 15、行数不变', () => {
+test('(i) 同一 db 再打开一次：0 条 ALTER、table_info/sqlite_master 快照不变、user_version 仍 16、行数不变', () => {
   const dir = newDir()
   const { dbPath } = createLegacyV13(dir)
   const first = new LineStore(dbPath)
   first.close()
 
   const migrated = snapshot(dbPath)
-  assert.equal(migrated.userVersion, 15, '首次迁移后 user_version 必须为 15')
+  assert.equal(migrated.userVersion, 16, '首次迁移后 user_version 必须为 16（B2 G12）')
   assert.equal(new Set(migrated.linesColumns.map(column => column.name)).size, migrated.linesColumns.length, 'lines 列名不得重复')
   assert.equal(new Set(migrated.messagesColumns.map(column => column.name)).size, migrated.messagesColumns.length, 'messages 列名不得重复')
 
@@ -295,7 +298,7 @@ test('(i) 同一 db 再打开一次：0 条 ALTER、table_info/sqlite_master 快
   try {
     const reopened = snapshot(dbPath)
     assert.equal(altersIn(run.log).length, 0, '第二次打开不得再执行任何 ALTER，实际=' + JSON.stringify(altersIn(run.log).map(sql => sql.trim())))
-    assert.equal(reopened.userVersion, 15, '第二次打开后 user_version 仍必须为 15，实际=' + reopened.userVersion)
+    assert.equal(reopened.userVersion, 16, '第二次打开后 user_version 仍必须为 16，实际=' + reopened.userVersion)
     assert.deepEqual(reopened.linesColumns, migrated.linesColumns, '第二次打开后 lines table_info 快照必须不变')
     assert.deepEqual(reopened.messagesColumns, migrated.messagesColumns, '第二次打开后 messages table_info 快照必须不变')
     assert.deepEqual(reopened.schemaSql, migrated.schemaSql, '第二次打开后 sqlite_master 快照必须不变（ALTER 会改写建表 SQL）')
@@ -318,7 +321,7 @@ test('(ii) 半迁移（ALTER 成功但 user_version 未增）在 0.14.4 仓内�
   try {
     const after = snapshot(dbPath)
     // 现状证据：0.14.4 的迁移块只认「列在不在」，随后无条件写 15，缺口被直接抹平。
-    assert.equal(after.userVersion, 15, '现状证据：打开即无条件补戳到 15，半迁移不会被报出来')
+    assert.equal(after.userVersion, 16, '现状证据：打开即无条件补戳到 16，半迁移不会被报出来')
     const events = store.lineEvents({ agentId: AGENT, line: LEGACY_LINE, limit: 50 })
     assert.equal(events.length, 0, '现状证据：半迁移不产生任何 line_events（也没有 schema_migration）')
   } finally {

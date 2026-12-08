@@ -9,9 +9,12 @@
  * 接入：package.json 的 npm test 末尾调用本脚本。
  */
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+// B2（2026-12-07 ②）：发布声明判定拆成纯函数（判定表可单测、门禁只取数+接线，避免「只有真发布才验得了」）
+import { decideNpmTruth } from './lib/npm-truth.mjs'
+import { probeRegistry, decideRegistryTruth } from '../lib/registry-probe.mjs'  // 2026-12-08：C14d 改直连（npm CLI 单次 78s，8s 预算必超时）
 import { guardArgs } from './lib/args-guard.mjs'
 import { checkC19 } from './lib/docs-time-fields.mjs'
 
@@ -19,19 +22,51 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // 参数 fail-closed 守卫必须早于任何读文件/检查（0.14.2 C7.1/C7.2）
 guardArgs({
   script: 'check-docs-consistency.mjs',
-  known: ['--json'],
+  known: ['--json', '--npm-truth <mode>'],
   description: '文档一致性门禁：中英配对、版本序列、错误码表、README/CHANGELOG/站点声明与代码一致（fail-closed）',
-  argHelp: { '--json': '以 JSON 输出全部检查项与失败明细' },
+  argHelp: {
+    '--json': '以 JSON 输出全部检查项与失败明细',
+    '--npm-truth <mode>': 'npm 真值模式：auto（默认，可达则查/不可达则 UNVERIFIED）| on（必查）| off（显式关）',
+  },
   examples: [
     'node scripts/check-docs-consistency.mjs',
     'node scripts/check-docs-consistency.mjs --json',
   ],
 })
+// P2（B1 2026-12-06）：声明与现实对账（npm 真值）——文档敢说「已发布 vX」就去 registry 问一次。
+// --npm-truth=auto|on|off（默认 auto）；on=必查；off=显式关（SKIP-EXPECTED 知情跳过）。
+// 预算 5s 级（spawnSync npm view 8s 上限、判据口径 5s 预算），不可达 ⇒ UNVERIFIED（走 P1 四态，不许 PASS 不许误红）。
+const npmTruthArg = (() => {
+  const hit = process.argv.find((a) => a.startsWith('--npm-truth'))
+  if (!hit) return 'auto'
+  const v = hit.includes('=') ? hit.slice(hit.indexOf('=') + 1) : 'auto'
+  if (!['auto', 'on', 'off'].includes(v)) {
+    console.error('未知参数取值: ' + hit + '（--npm-truth 允许 auto|on|off）')
+    console.error('使用 --help 查看用法')
+    process.exit(3)
+  }
+  return v
+})()
+let npmTruthResult = 'na'
 const failures = []
 const checks = []
 function ok(name, detail = '') { checks.push({ name, pass: true, detail }) }
 function fail(name, detail) { checks.push({ name, pass: false, detail }); failures.push(name + ': ' + detail) }
 function read(p) { return readFileSync(resolve(ROOT, p), 'utf8') }
+
+// P1（B1 2026-12-06）：缺数据不许装绿——SKIP 点必须写「缺哪个对象」；预期跳过（白名单登记）计 INFO（rc 仍 0），
+// 未登记 ⇒ UNVERIFIED（rc=2，不进 PASS 计数）。白名单与 P6 词表同源（words.unverified/emptySet）。
+// ⑫（Lead 2026-12-07 15:14 ③）：--json 必须纯净——人读文本走 stderr，stdout 只留 JSON。jsonOutput 必须早于任何打印。
+const jsonOutput = process.argv.includes('--json')
+const C14D_NAME = 'C14d npm truth (registry 对账已发布声明)'
+const C14B_NAME = 'C14b release claims match tag'
+const PENDING_MISSING = '待发布版本'  // expected-skips.json 登记用的 missing 词（C14d/C14b 两处待发布豁免共用）
+const expectedSkipsPath = 'criteria/expected-skips.json'
+let expectedSkips = null
+try { expectedSkips = JSON.parse(read(expectedSkipsPath)) } catch { expectedSkips = null }
+const isExpectedSkip = (checkName, missingObject) =>
+  expectedSkips !== null && Array.isArray(expectedSkips.skips)
+  && expectedSkips.skips.some(s => s && s.check === checkName && s.missing === missingObject)
 
 // ---------- 文件清单 ----------
 const PAIRS = [
@@ -142,17 +177,27 @@ const PAIRS = [
 }
 
 // ---------- C7 过期标记扫描（README/docs，排除 CHANGELOG） ----------
+// B2（2026-12-07，Lead 15:14 ①）：待发布期的 README 必须声明「当前发布仍是上一个版本 + 新版本待发布」，
+// 所以「待发布」不能全域禁——改为**限定用法**：只允许紧邻待发布版本号的行内使用（例如「0.15.2 待发布」），
+// 且该版本必须确实是 CHANGELOG 里标注待发布的 package 版本；裸「待发布」作为状态标记仍红（防 0.14.2 那类陈旧声明）。
 {
   const files = ['README.md', 'README.en.md',
     ...readdirSync(resolve(ROOT, 'docs')).filter(f => f.endsWith('.md')).map(f => 'docs/' + f)]
+  const pkgVersion = JSON.parse(read('package.json')).version
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pendingKnown = /待发布|未发布|未单独发布/.test(headNote)
   const bad = []
   for (const f of files) {
     const text = read(f)
-    for (const marker of ['HOLD', '待用户批准', '待发布', '仍 HOLD']) {
+    for (const marker of ['HOLD', '待用户批准', '仍 HOLD']) {
       if (text.includes(marker)) bad.push(f + ' contains "' + marker + '"')
     }
+    if (text.includes('待发布')) {
+      const badLines = text.split('\\n').filter((ln) => ln.includes('待发布') && !(pendingKnown && ln.includes(pkgVersion)))
+      if (badLines.length) bad.push(f + ' contains 非法「待发布」（只允许紧邻待发布版本 ' + pkgVersion + ' 的行内使用）: ' + String(badLines[0]).trim().slice(0, 60))
+    }
   }
-  if (bad.length === 0) ok('C7 no stale HOLD/pending markers')
+  if (bad.length === 0) ok('C7 no stale HOLD/pending markers（待发布用法限定到 ' + (pendingKnown ? pkgVersion : '无待发布期') + '）')
   else fail('C7 no stale markers', bad.join('; '))
 }
 
@@ -348,9 +393,126 @@ const PAIRS = [
   else ok('C14c market-index self-consistent (' + miValues[0] + ' <= package.json ' + pkgVersion + ')')
 }
 
+
 // ③ RED_DOUBLE_VERDICT：SKIP 结论登记表——输出前与 checks 按名对账，同名既 SKIP 又 PASS ⇒ 直接红。
 const skipNames = new Set()
-const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + name + ' (' + detail + ')') }
+const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.error : console.log)('SKIP ' + name + ' (' + detail + ')') }
+// ---------- C14d npm 真值（P2/B1 2026-12-06；2026-12-08 直连修复）：声明已发布 ⇒ registry 问真值，问不到 = 未检不装绿 ----------
+// 稳定性修复（Lead 2026-12-08 09:55 派单）：原先用 npm CLI（实测单次 78–79s，curl 同 URL 1.3s），8s 预算必然超时
+// ⇒ 同一树同一命令时红时绿（发布闸不可复现）。改为直连 registry HTTP(S)（lib/registry-probe.mjs，8s + 1 次重试，共 ≤~17s）。
+// 三态保持：可解析 ⇒ ok/mismatch（按版本真值）；超时/不可达/不可解析 ⇒ UNVERIFIED（rc=2，不装绿）；--json 的 npmTruth 字段语义不变。
+{
+  const c14dName = C14D_NAME
+  const registryBase = process.env.DSH_NPM_REGISTRY || 'https://registry.npmjs.org'
+  if (process.env.DSH_DEBUG_BASE === '1') console.error('DBG_CHILD_BASE=' + registryBase)
+  const pkgName = JSON.parse(read('package.json')).name
+  const pkgVersion = JSON.parse(read('package.json')).version  // P2：C14d 在 C14 块外，版本自取（块间局部不得跨用）
+  // B2（0.15.2）：package 版本若在 CHANGELOG.md 标注为待发布/未发布态（C20 词表），不做 registry 对账——
+  // 待发布版本在 registry 必然缺席，属预期而非「声明与事实不符」；release 线发布后状态词转已发布，本判据自动恢复对账。
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(pkgVersion).replace(/[.*+?^${}()|[\]\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pendingWord = /待发布|未发布|未单独发布/.test(headNote)
+  const probe = npmTruthArg === 'off'
+    ? null
+    : await probeRegistry({ base: registryBase, pkgName, pkgVersion, timeoutMs: 8000, retries: 1 })
+  const probeNote = probe === null ? '' : ('registry ' + (probe.via || 'https') + ' elapsed=' + probe.elapsedMs + 'ms attempts=' + probe.attempts + (probe.error ? ' err=' + probe.error : ''))
+  if (npmTruthArg === 'off') {
+    npmTruthResult = 'off'
+    checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (用户显式 --npm-truth=off; 知情跳过真值检查)' })
+    noteSkip(c14dName, '用户显式关闭 npm 真值检查（--npm-truth=off）')
+  } else if (pendingWord) {
+    // ②（Lead 2026-12-07 15:14）：待发布豁免不是代码自说自话——必须登记 criteria/expected-skips.json；
+    // 且发布后必须失效：只要 registry 能看到 latest === pkgVersion，待发布声明即过期，直接红（仍 skip 即红）。
+    const expectedSkip = isExpectedSkip(c14dName, PENDING_MISSING)
+    const latest = probe.reachable && probe.latest ? probe.latest : null  // 仅用于 detail 展示
+    const verdict = decideRegistryTruth({ pkgVersion, pendingWord, headNote, probe })
+    if (verdict.result === 'mismatch') {
+      npmTruthResult = 'mismatch'
+      fail(c14dName, verdict.reason)  // 发布后守门（②）：registry 已见该版本 ⇒ 待发布声明过期，豁免失效
+    } else if (expectedSkip) {
+      npmTruthResult = 'pending'
+      checks.push({ name: c14dName, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + pkgVersion + ' 不做 registry 对账——CHANGELOG 状态词: ' + headNote.trim() + '；已登记 ' + expectedSkipsPath + '；registry latest=' + (latest === null ? '未取到' : latest) + '；' + probeNote + ')' })
+      noteSkip(c14dName, PENDING_MISSING)
+    } else {
+      npmTruthResult = 'na'
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (缺对象:白名单登记; 待发布豁免未在 ' + expectedSkipsPath + ' 登记——按 P1 四态计未检)' })
+      noteSkip(c14dName, '缺对象:白名单登记（待发布豁免未登记）')
+    }
+  } else {
+    const verdict = decideRegistryTruth({ pkgVersion, pendingWord, headNote, probe })
+    if (verdict.result === 'ok') {
+      npmTruthResult = 'ok'
+      ok(c14dName + ' (' + verdict.reason + '；' + probeNote + ')')
+    } else if (verdict.result === 'mismatch') {
+      npmTruthResult = 'mismatch'
+      fail(c14dName, verdict.reason + '；' + probeNote)
+    } else {
+      npmTruthResult = 'na'
+      checks.push({ name: c14dName, pass: true, detail: 'UNVERIFIED (' + verdict.reason + '；' + probeNote + ')' })
+      noteSkip(c14dName, '缺对象:npm registry 可达性（直连 registry 未取得真值）')
+    }
+  }
+}
+
+// ---------- C20 CHANGELOG 中英状态词互锁（P3/B1 2026-12-06）：同一版本两侧必须同态，一侧改了没跟 = 红 ----------
+// 口径（实测存量形态后定）：标题括号 = 日期 + 可选状态词 + 可选扩展注（0.14.3/0.11.6 有合法复合注）。
+// 词表内词 = 该态；词表外 = unspecified（与真未声明同态面）；同态比对的红锚 = 异态，一侧改了另一侧没跟。
+{
+  const c20Name = 'C20 changelog zh/en state-word parity'
+  // P3-B（B1 四修 a）：0.11.6 原史复合注「未单独发布」≡ en 原史 unreleased/folded——不改历史，只补映射（两侧同态）。
+  // P3-B 修：'unreleased' 含子串 'released'，EN_WORDS 先匹配更具体的词（includes 无词边界）——两注释行置于词表三行之上，保持 from 锚形态稳定。
+  const ZH_WORDS = ['已发布', '待发布', '待·发布', '未发布', '未单独发布']
+  const EN_WORDS = ['unreleased', 'pending release', 'released']
+  const zhMap = { '已发布': 'released', '待发布': 'pending release', '待·发布': 'pending release', '未发布': 'unreleased', '未单独发布': 'unreleased' }
+  // P3-A（B1 四修 b）：状态位词 fail-closed——段含状态域 token（发布|release|tag|pending|soon）但既非词表词也非登记扩展注 ⇒ 红。
+  // 两侧同改非法词（马上发布/very soon）不再以 unspecified=unspecified 同态装绿（Lead 09:42 复现形态）。
+  const STATUS_DOMAIN = /发布|release|tag|pending|soon/i
+  const KNOWN_NOTES = ['已打 tag', 'GitHub Release 为预发布', 'tagged', 'npm pending']  // 登记扩展注（真实语料 61+61 头枚举实测，仅此四段，见 evidence）
+  const scanStatus = (raw, words) => {
+    const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:[，,]\s*)?/, '').trim()
+    const out = []
+    for (const seg of rest.split(/[；;，,]/)) {
+      const s = seg.trim()
+      if (!s) continue
+      if (STATUS_DOMAIN.test(s) && !words.some((w) => s.includes(w)) && !KNOWN_NOTES.includes(s)) out.push(s)
+    }
+    return out
+  }
+  const heads = (p) => [...read(p).matchAll(/^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[ \t]*[（(]([^)）]*)[)）]/gm)]
+  const findZh = (raw) => {
+    const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:[，,]\s*)?/, '').trim()
+    for (const w of ZH_WORDS) if (rest.includes(w)) return zhMap[w]
+    return 'unspecified'
+  }
+  const findEn = (raw) => {
+    const rest = raw.replace(/^\d{4}-\d{2}-\d{2}\s*(?:,\s*)?/, '').trim()
+    for (const w of EN_WORDS) if (rest.includes(w)) return w
+    return 'unspecified'
+  }
+  const hz = heads('CHANGELOG.md').map(m => [m[1], findZh(m[2]), m[2]])
+  const he = heads('CHANGELOG.en.md').map(m => [m[1], findEn(m[2]), m[2]])
+  const vz = hz.map(x => x[0]), ve = he.map(x => x[0])
+  if (vz.join(',') !== ve.join(',')) fail(c20Name, '版本序列不一致 zh=' + vz.join(',') + ' en=' + ve.join(',') + '（须同序才可比态；序列本体由 C4 把守）')
+  else {
+    const bad = []
+    for (let i = 0; i < hz.length; i += 1) {
+      const [v, z] = hz[i]
+      const [, e] = he[i]  // P3 修：e 取第二元素（原逗号声明取到整数组）
+      if (z !== e) bad.push(v + ' 状态不同: zh=' + (z === 'unspecified' ? '(未声明)' : z) + ' en=' + (e === 'unspecified' ? '(undeclared)' : e) + '——一侧改了另一侧没跟')
+      // P3-A fail-closed：词表外状态位词（两侧同改非法词也必红，不再同态装绿）
+      const badZ = scanStatus(hz[i][2], ZH_WORDS)
+      const badE = scanStatus(he[i][2], EN_WORDS)
+      if (badZ.length) bad.push(v + ' 词表外状态位词(zh): ' + JSON.stringify(badZ) + '（fail-closed：状态位词必须用词表或登记扩展注）')
+      if (badE.length) bad.push(v + ' 词表外状态位词(en): ' + JSON.stringify(badE) + '（fail-closed：状态位词必须用词表或登记扩展注）')
+    }
+    // G-P3-c：互指双向句（互指链接 + 状态词声明句，两侧必须都在——判据与文档互相锚定）
+    const zhText = read('CHANGELOG.md'), enText = read('CHANGELOG.en.md')
+    if (!zhText.includes('](CHANGELOG.en.md') || !zhText.includes('状态词')) bad.push('zh 侧缺互指链接或状态词声明句')
+    if (!enText.includes('](CHANGELOG.md') || !enText.includes('state words')) bad.push('en 侧缺互指链接或状态词声明句')
+    if (bad.length === 0) ok(c20Name + ' (' + vz.length + ' versions, all aligned)')
+    else fail(c20Name, bad.join('; '))
+  }
+}
+
 // ---------- C14b 发布声明 == 最高 git tag（防"未发布却说已发布"） ----------
 {
   const released = (read('docs/index.html').match(/最新版本：<b>v(\d+\.\d+\.\d+)<\/b>/) || [])[1] ?? null
@@ -360,16 +522,33 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
       .split('\n').map(t => t.trim()).filter(Boolean).map(t => t.replace(/^v/, ''))
   } catch { tags = [] }
   if (tags.length === 0) {
-    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })
-    noteSkip('C14b release claims match tag', 'no git tag available')
+    // P1（B1）：无 git tag 是「缺对象」——SKIP 行写缺谁；登记态=SKIP-EXPECTED（INFO），未登记态=UNVERIFIED（rc=2）。
+    const c14bName = 'C14b release claims match tag'
+    const missingObject = 'git tag'
+    const expectedSkip = isExpectedSkip(c14bName, missingObject)
+    checks.push({ name: c14bName, pass: true, detail: (expectedSkip
+      ? 'SKIP-EXPECTED (缺对象:' + missingObject + '; 白名单 criteria/expected-skips.json 登记)'
+      : 'UNVERIFIED (缺对象:' + missingObject + '; 未登记白名单)') })
+    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))
   } else if (released === null) {
     fail('C14b release claims match tag', 'no released version parsed from docs/index.html')
+  } else if ((() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + String(released).replace(/[.*+?^${}()|[\\]/g, '\$&') + ' *[（(]([^)）]*)[)）]', 'm')); return m ? /待发布|未发布|未单独发布/.test(m[1]) : false } catch { return false } })()) {
+    // B2（0.15.2）：released 版本在 CHANGELOG 标注待发布 ⇒ 不对账 tag——发布序列（commit→tag→复跑门禁→publish）的 tag 阶段未到，tag 滞后属预期；发布后状态词转已发布自动恢复。
+    const expectedSkipB = isExpectedSkip(C14B_NAME, PENDING_MISSING)
+    if (expectedSkipB) {
+      checks.push({ name: C14B_NAME, pass: true, detail: 'SKIP-EXPECTED (待发布版本 ' + released + ' 不对账 tag——发布序列 tag 阶段未到；已登记；发布后恢复)' })
+      noteSkip(C14B_NAME, PENDING_MISSING)
+    } else {
+      checks.push({ name: C14B_NAME, pass: true, detail: 'UNVERIFIED (缺对象:白名单登记; 待发布 tag 豁免未登记)' })
+      noteSkip(C14B_NAME, '缺对象:白名单登记（待发布 tag 豁免未登记）')
+    }
   } else if (released !== tags[0]) {
     fail('C14b release claims match tag', 'released=' + released + ' tag=' + tags[0] + '（按发布序列：commit→打 tag→复跑门禁→publish）')
   } else {
     ok('C14b release claims match tag (' + released + ')')
   }
 }
+
 
 // ---------- D1 错误码表覆盖（代码 ↔ 中英表三向一致） ----------
 {
@@ -395,21 +574,34 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   else fail('D1 error-code table covers code', bad.join('; '))
 }
 
-// ---------- C15 README 当前发布版本 == package.json version（防状态描述过期） ----------
+// ---------- C15 README 当前发布版本 == 声明态版本（防状态描述过期；B2 2026-12-07 待发布期口径） ----------
+// 待发布期（package 版本在 CHANGELOG 标注待发布）：README「当前发布」必须仍写**上一个已发布版本**（未发布不得冒充已发布），
+// 且必须点名待发布版本；发布后状态词转已发布，本条自动回到 == package.json 的严口径。
 {
   const pkgVersion = JSON.parse(read('package.json')).version
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + esc(pkgVersion) + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pending = /待发布|未发布|未单独发布/.test(headNote)
+  const prevReleased = (() => {
+    const versions = [...read('CHANGELOG.md').matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((m) => m[1])
+    return versions.find((v) => v !== pkgVersion) ?? null
+  })()
+  const expectVersion = pending ? prevReleased : pkgVersion
   const targets = [
     ['README.md', /当前发布[：:]\s*v?(\d+\.\d+\.\d+)/],
     ['README.en.md', /Current release[：:]\s*v?(\d+\.\d+\.\d+)/],
   ]
   const bad = []
+  if (pending && expectVersion === null) bad.push('待发布期找不到上一个已发布版本（CHANGELOG 扫描失败）')
   for (const [file, re] of targets) {
-    const m = read(file).match(re)
+    const text = read(file)
+    const m = text.match(re)
     if (!m) bad.push(file + ': 未找到「当前发布/Current release」版本行')
-    else if (m[1] !== pkgVersion) bad.push(file + ': ' + m[1] + '（expect ' + pkgVersion + '）')
+    else if (m[1] !== expectVersion) bad.push(file + ': ' + m[1] + '（expect ' + expectVersion + (pending ? '——' + pkgVersion + ' 待发布，当前发布仍是上一个已发布版本' : '') + '）')
+    else if (pending && !text.includes(pkgVersion)) bad.push(file + ': 待发布期必须点名 ' + pkgVersion)
   }
-  if (bad.length === 0) ok('C15 README current release matches package.json (' + pkgVersion + ')')
-  else fail('C15 README current release matches package.json', bad.join('; '))
+  if (bad.length === 0) ok('C15 README current release matches declared state (' + expectVersion + (pending ? '；' + pkgVersion + ' 待发布' : '') + ')')
+  else fail('C15 README current release matches declared state', bad.join('; '))
 }
 
 // ---------- C16 README 版本小节「未发布候选」不得用于已发布版本（防文档漂移） ----------
@@ -588,15 +780,38 @@ const noteSkip = (name, detail) => { skipNames.add(name); console.log('SKIP ' + 
   if (missing.length === 0) ok('C19 时间字段口径（last_seen = step 边界 vs lastActivityAt = 消息层）')
   else fail('C19 时间字段口径', 'missing: ' + missing.join(', '))
 }
+// ---------- C21 待发布豁免必须登记白名单（Lead 2026-12-07 15:14 ②：豁免不得由代码自 declared） ----------
+{
+  const pkgVersion = JSON.parse(read('package.json')).version
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const headNote = (() => { try { const m = read('CHANGELOG.md').match(new RegExp('^## ' + esc(pkgVersion) + ' *[（(]([^)）]*)[)）]', 'm')); return m ? m[1] : '' } catch { return '' } })()
+  const pending = /待发布|未发布|未单独发布/.test(headNote)
+  const required = pending ? [[C14D_NAME, PENDING_MISSING], [C14B_NAME, PENDING_MISSING]] : []
+  const missingReg = required.filter(([n, m]) => !isExpectedSkip(n, m))
+  if (expectedSkips === null) fail('C21 待发布豁免必须登记 expected-skips.json（含 C14d）', '白名单缺失或不可解析')
+  else if (missingReg.length) fail('C21 待发布豁免必须登记 expected-skips.json（含 C14d）', '未登记: ' + missingReg.map((x) => x[0]).join(' / '))
+  else ok('C21 待发布豁免已登记 expected-skips.json（' + (pending ? 'C14d + C14b，missing=' + PENDING_MISSING : '非待发布期，无需登记') + '）')
+}
+
 // ---------- 输出 ----------
 const json = process.argv.includes('--json')
+// P1（B1）：SKIP 两态计数前置（json 与人读共用）；UNVERIFIED 不进 PASS 计数。
+const skippedCount = checks.filter((c) => /^SKIP-EXPECTED \(/.test(c.detail || '')).length
+const unverifiedCount = checks.filter((c) => /^UNVERIFIED \(/.test(c.detail || '')).length
+const skipsConfigBroken = expectedSkips === null
+const skipsConfigLine = 'UNVERIFIED_EXPECTED_SKIPS_CONFIG (缺对象:criteria/expected-skips.json——白名单缺失或不可解析，SKIP 全按 UNVERIFIED 计)'
+if (skipsConfigBroken) {
+  // json 模式 stdout 必须纯 JSON（⑫ 口径）：诊断行走 stderr。
+  if (json) console.error(skipsConfigLine)
+  else console.log(skipsConfigLine)
+}
 if (json) {
-  console.log(JSON.stringify({ ok: failures.length === 0, checks, failures }, null, 1))
+  console.log(JSON.stringify({ ok: failures.length === 0 && unverifiedCount === 0, checks, failures, skips: skippedCount, unverified: unverifiedCount, npmTruth: npmTruthResult }, null, 1))
 } else {
   // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。
   // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。
   for (const c of checks) {
-    if (c.pass && !/^SKIP \(/.test(c.detail || '') && skipNames.has(c.name)) {
+    if (c.pass && !/^(?:SKIP(?:-EXPECTED)?|UNVERIFIED) \(/.test(c.detail || '') && skipNames.has(c.name)) {  // P2：排除集加 UNVERIFIED（P1 四态的 noteSkip 登记项不得误判双结论）
       console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')
       failures.push('DOUBLE_VERDICT ' + c.name)
     }
@@ -605,10 +820,10 @@ if (json) {
   console.log('')
   // ② RED_SILENT_SKIP：有 SKIP 却仍裸 PASS = 静默跳过（release 实测 C14b 形态）。
   // k>0 时结论必须写成 PASS_WITH_SKIPS，PASS 不得作为唯一结论。
-  const skippedCount = checks.filter((c) => /^SKIP \(/.test(c.detail || '')).length
   const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'
+    : unverifiedCount > 0 ? 'DOCS_CONSISTENCY: UNVERIFIED (' + checks.length + ' checks, ' + unverifiedCount + ' unverified)'
     : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'
       : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'
   console.log(summary)
 }
-process.exit(failures.length === 0 ? 0 : 1)
+process.exit(failures.length > 0 ? 1 : unverifiedCount > 0 ? 2 : 0) // P1（B1）：意外跳过 ⇒ rc=2（UNVERIFIED，不进 PASS 计数）

@@ -132,7 +132,7 @@ const REVERSE_MUTATIONS = {
     name: 'R-② docs 总结行退回裸 PASS（SKIP 后静默复现）',
     expect: 'F11 的 PASS_WITH_SKIPS 断言失守',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "  const skippedCount = checks.filter((c) => /^SKIP \\(/.test(c.detail || '')).length\n  const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'\n    : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'\n      : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'\n  console.log(summary)",
+    from: "    const summary = failures.length > 0 ? 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')'\n    : unverifiedCount > 0 ? 'DOCS_CONSISTENCY: UNVERIFIED (' + checks.length + ' checks, ' + unverifiedCount + ' unverified)'\n    : skippedCount > 0 ? 'DOCS_CONSISTENCY: PASS_WITH_SKIPS (' + checks.length + ' checks, ' + skippedCount + ' skipped)'\n      : 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)'\n  console.log(summary)\n  // 反向 R-② 锚（P1 迁移：skippedCount 已前置至 json 段前）",
     to: "  console.log(failures.length === 0 ? 'DOCS_CONSISTENCY: PASS (' + checks.length + ' checks)' : 'DOCS_CONSISTENCY: FAIL (' + failures.length + '/' + checks.length + ')')",
   },
   11: {
@@ -167,14 +167,14 @@ const REVERSE_MUTATIONS = {
     name: 'R-②b C14b SKIP 场景行被删（场景存在性断言无输入）',
     expect: 'F11 的 SKIP C14b 存在性断言独自红',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "    checks.push({ name: 'C14b release claims match tag', pass: true, detail: 'SKIP (no git tag available)' })\n    console.log('SKIP C14b release claims match tag (no git tag available)')",
+    from: "    checks.push({ name: c14bName, pass: true, detail: (expectedSkip\n      ? 'SKIP-EXPECTED (缺对象:' + missingObject + '; 白名单 criteria/expected-skips.json 登记)'\n      : 'UNVERIFIED (缺对象:' + missingObject + '; 未登记白名单)') })\n    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))",
     to: "    // （反向 R-②：C14b SKIP 场景已删）",
   },
   16: {
     name: 'R-⑫ --json 的 failures 键被删（取证接口退化复现）',
     expect: 'F12 的 failures 键存在性断言独自红',
     file: 'scripts/check-empty-state.mjs',
-    from: "  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures,",
+    from: "  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, unverified: unverifiedSkips.length, readinessTimeout,",
     to: "  if (jsonOut) console.log(JSON.stringify({ checks, contentFailures,",
   },
   17: {
@@ -188,7 +188,7 @@ const REVERSE_MUTATIONS = {
     name: 'R-③ 双结论对账块被删（SKIP+PASS 同名并存复现）',
     expect: 'F14 的 RED DOUBLE_VERDICT 断言独自红',
     file: 'scripts/check-docs-consistency.mjs',
-    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^SKIP \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
+    from: "  // ③ RED_DOUBLE_VERDICT：同一 check 名既 SKIP 又 PASS = 结论自相矛盾，直接红（按名对账，不看总数）。\n  // SKIP 本身的 checks 项（detail=SKIP (-EXPECTED)/UNVERIFIED (...)）是「跳过」不是「通过」，排除后再对账——否则正常 SKIP 被误伤。\n  for (const c of checks) {\n    if (c.pass && !/^(?:SKIP(?:-EXPECTED)?|UNVERIFIED) \\(/.test(c.detail || '') && skipNames.has(c.name)) {\n      console.log('FAIL RED DOUBLE_VERDICT ' + c.name + '（③：同一 check 名既 SKIP 又 PASS）')\n      failures.push('DOUBLE_VERDICT ' + c.name)\n    }\n  }",
     to: "  // （反向 R-③：双结论对账块已删）",
   },
   20: {
@@ -197,6 +197,34 @@ const REVERSE_MUTATIONS = {
     file: 'scripts/check-empty-state.mjs',
     from: "          if (holderCmd && !holderCmd.includes('check-empty-state')) alive = false",
     to: "          // （反向 R-⑨：cmdline liveness 校验已删）",
+  },
+  21: {
+    name: 'R-P4-21 锁三支 stale 清理支被删（死 pid/NaN 白等复现）',
+    expect: 'F16 的 stale 快清断言独自红（白等超时形态）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "      if (h.verdict === 'stale') {",
+    to: "      if (false) { // 反向 R-P4-21：stale 清理支已删（死 pid 白等复现）",
+  },
+  22: {
+    name: 'R-P5-22 锁路预算并回总预算（解耦退步）',
+    expect: 'F17-a 时序断言独自红（锁窗膨胀到总预算）',
+    file: 'scripts/check-empty-state.mjs',
+    from: "const releaseLock = await acquireLock(BUDGETS.lockMs)  // P5：锁路预算（F17-a 时序红锚把守）",
+    to: "const releaseLock = await acquireLock(WAIT_TIMEOUT)  // 反向 R-P5-22：两路预算并回一个数",
+  },
+  23: {
+    name: 'R-P5-23 端口路预算并回总预算（解耦退步）',
+    expect: 'F17-b 静态源断言独自红',
+    file: 'scripts/check-empty-state.mjs',
+    from: "  while (Date.now() - started < BUDGETS.portMs) {  // P5：端口路预算（F17-b 静态红锚把守）",
+    to: "  while (Date.now() - started < WAIT_TIMEOUT) {  // 反向 R-P5-23：两路预算并回一个数",
+  },
+  24: {
+    name: 'R-P6-24 空表比率兜回 0（0.00 装数复现）',
+    expect: 'F18 的未采集断言独自红',
+    file: 'web/vendor/board2-gap.js',
+    from: "    var ratio = N > 0 ? M / N : null",
+    to: "    var ratio = N > 0 ? M / N : 0  // 反向 R-P6-24：空表比率兜回 0 装数",
   },
 }
 
@@ -358,7 +386,7 @@ test('F4 取样不稳定 -> 必须红（不得把半截节点交给内容判据�
   const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红（非空即返回 = 假绿）\n' + output.slice(-2000))
   // ① RED_JUDGED_DROP 三断言（修法 2：置于内容断言之前——少判无信号比一切内容断言优先）
-  assert.match(output, /judged=\d+\/114/, '① 汇总行 judged 必须带基线对照标注（92/114 形态；反向 mode9 不删此行）')
+  assert.match(output, /judged=\d+\/119/, '① 汇总行 judged 必须带基线对照标注（92/114 形态；反向 mode9 不删此行）')
   const cj = /EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=(\d+)/.exec(output)
   assert.ok(cj && Number(cj[1]) < 5, '① 页数比对：unstable 轮被判页必 <5（期望页数 5）')
   assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=\d+/, '① 跳页必打独立信号（修法 4；反向 mode9 删行后此断言红）')
@@ -452,7 +480,7 @@ test('F9 ⑩ unstable 重试 + PAGES_SKIPPED + ⑬ 分域汇总（四条独立�
   const { status, output } = runCheck(['--inject=unstable-collect'], { DSH_EMPTY_STATE_STABLE_BUDGET_MS: '1000' })
   assert.equal(status, 1, '不稳定必须红')
   // ①：judged 基线标注 + 跳页信号（与 F4 同域正向面；置内容断言前）
-  assert.match(output, /judged=\d+\/114/, '① 汇总行 judged 必须带基线对照标注')
+  assert.match(output, /judged=\d+\/119/, '① 汇总行 judged 必须带基线对照标注')
   assert.match(output, /EMPTY_STATE_PAGES_SKIPPED: n=5 polls=\d+ maxWaitMs=\d+ pages=/, '①/⑩③ 跳页必打独立信号（带 polls/maxWaitMs；反向 mode9 删行后此断言红）')
   // ④：CAUSE=skipped（整页未稳定优先归因；反向 mode11 后此断言红）
   assert.match(output, /EMPTY_STATE_READINESS_CAUSE=skipped/, '④ CAUSE 必须优先归因 skipped')
@@ -473,7 +501,47 @@ test('F11 ② 导出树无 .git -> C14b SKIP 场景必须 PASS_WITH_SKIPS（不�
   //（否则 cpSync 主仓原版会覆盖变异，mode10 反向失效——20:47 首跑教训）
   const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
   cpSync(srcScript, exported)
-  const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
+  // B2（2026-12-07）：门禁新增依赖 scripts/lib/npm-truth.mjs（判定纯函数）——镜像必须同拷，否则 import 失败、没有总结行（F11 红根因）
+  mkdirSync(join(EXPORT_TREE, 'scripts', 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'scripts', 'lib', 'npm-truth.mjs'), join(EXPORT_TREE, 'scripts', 'lib', 'npm-truth.mjs'))
+  // 2026-12-08：门禁 C14d 改直连后新增依赖 lib/registry-probe.mjs——镜像同样必须同拷，否则 import 失败（F11/F14 假红根因）
+  mkdirSync(join(EXPORT_TREE, 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'lib', 'registry-probe.mjs'), join(EXPORT_TREE, 'lib', 'registry-probe.mjs'))
+  // P1（B1）：导出树同步补白名单（0.15.1 包镜像无 expected-skips.json；无白名单时 C14b 按未登记 UNVERIFIED rc=2，F11 断言面失守）
+  cpSync(join(ROOT, 'criteria', 'expected-skips.json'), join(EXPORT_TREE, 'criteria', 'expected-skips.json'))
+  // P3/P4 连锁：导出树 CHANGELOG 双文是 0.15.0 包原配——不能整拷源仓 0.15.1 版（会与 package=0.15.0 在 C5/C6b 错配），
+  // 只做 C20 所需最小同步：0.11.6 zh 行对齐源仓原史（四修 a：原史+映射吸收复合注；旧 patched 态还原）+ 双文头部状态词声明句。
+  for (const [f, decl] of [['CHANGELOG.md', '> 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。'], ['CHANGELOG.en.md', '> Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).']]) {
+    const pe = join(EXPORT_TREE, f)
+    let txt = readFileSync(pe, 'utf8')
+    if (f === 'CHANGELOG.md') {
+      const o = '## 0.11.6 (2026-11-11，未单独发布；内容并入 0.12.0)'
+      const patched = '## 0.11.6 (2026-11-11，已发布；未单独发布；内容并入 0.12.0)'
+      // 四修 a 连锁：目标态=源仓原史（映射已吸收复合注）；旧 patched 态还原。
+      if (txt.includes(patched)) txt = txt.replace(patched, () => o)
+      assert.equal(txt.split(o).length - 1, 1, '导出树 zh 0.11.6 锚唯一（原史态）')
+      // B2（2026-12-07）：0.15.0 包镜像的 CHANGELOG 头仍写「待发布」，而 README 已声明「当前发布 0.15.0」——
+      // 新 C15 口径会把这个自相矛盾判红。镜像代表**已发布的 0.15.0 包**，故把头部状态词规整为「已发布」
+      //（与 README 一致）；这是修夹具陈旧态，不是放宽判据。
+      // 幂等：镜像可能已是任一态（本用例会重复跑；全链里其他用例共用同一镜像）——只要求「恰为两态之一」再规整
+      const z0 = '## 0.15.0 (2026-12-01，待发布)'
+      const z1 = '## 0.15.0 (2026-12-01，已发布)'
+      assert.equal(txt.split(z0).length + txt.split(z1).length - 2, 1, '导出树 zh 0.15.0 头必须恰为「待发布/已发布」之一（幂等锚）')
+      txt = txt.replace(z0, z1)
+    }
+    if (f === 'CHANGELOG.en.md') {
+      const e0 = '## 0.15.0 (2026-12-01, pending release)'
+      const e1 = '## 0.15.0 (2026-12-01, released)'
+      assert.equal(txt.split(e0).length + txt.split(e1).length - 2, 1, '导出树 en 0.15.0 头必须恰为 pending/released 之一（幂等锚）')
+      txt = txt.replace(e0, e1)
+    }
+    if (!txt.includes('state words') && !txt.includes('状态词逐版本一致')) {
+      const nl = txt.indexOf(String.fromCharCode(10))  // 头部首行后插声明句（indexOf 法，无 split 陷阱）
+      txt = (nl === -1 ? decl : txt.slice(0, nl + 1) + decl + String.fromCharCode(10) + txt.slice(nl + 1))
+    }
+    writeFileSync(pe, txt)
+  }
+  const res = spawnSync('node', [exported, '--npm-truth=off'], { encoding: 'utf8', timeout: 150_000 })  // 2026-12-08：镜像用例不依赖公网/不测 npm 真值（测 C14b SKIP 与双结论），显式 off 让 C14d 确定性跳过
   const line = (res.stdout || '').split('\n').find((l) => l.startsWith('DOCS_CONSISTENCY:'))
   assert.ok(line, '必须有 DOCS_CONSISTENCY 总结行\n' + (res.stdout || '').slice(-600))
   // ②：C14b SKIP（无 git tag available）必然存在 => 结论必须 PASS_WITH_SKIPS（反向 mode10 退回裸 PASS 后此断言红）
@@ -512,12 +580,18 @@ test('F14 ③ 同一 check 名既 SKIP 又 PASS -> RED DOUBLE_VERDICT（Lead 18:
   const srcScript = REVERSE ? join(TREE_ROOT, 'scripts', 'check-docs-consistency.mjs') : join(ROOT, 'scripts', 'check-docs-consistency.mjs')
   const src = readFileSync(srcScript, 'utf8')
   // 构造双结论（Lead 18:48 形态）：C14b 分支 SKIP 后不再互斥，继续 ok —— 同轮两行结论
-  const anchor = "    noteSkip('C14b release claims match tag', 'no git tag available')"
+  const anchor = "    noteSkip(c14bName, '缺对象:' + missingObject + (expectedSkip ? '（预期跳过·白名单登记）' : '（意外跳过⇒UNVERIFIED rc=2）'))"  // P1 迁移锚
   assert.equal(src.split(anchor).length - 1, 1, '③ 构造锚必须唯一命中')
   const broken = src.replace(anchor, anchor + "\n    ok('C14b release claims match tag')")
+  // B2（2026-12-07）：同 F11——门禁依赖 npm-truth.mjs，镜像缺它会 import 失败（F14 红根因）
+  mkdirSync(join(EXPORT_TREE, 'scripts', 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'scripts', 'lib', 'npm-truth.mjs'), join(EXPORT_TREE, 'scripts', 'lib', 'npm-truth.mjs'))
+  // 2026-12-08：门禁 C14d 改直连后新增依赖 lib/registry-probe.mjs——镜像同样必须同拷，否则 import 失败（F11/F14 假红根因）
+  mkdirSync(join(EXPORT_TREE, 'lib'), { recursive: true })
+  cpSync(join(ROOT, 'lib', 'registry-probe.mjs'), join(EXPORT_TREE, 'lib', 'registry-probe.mjs'))
   writeFileSync(exported, broken)
   try {
-    const res = spawnSync('node', [exported], { encoding: 'utf8', timeout: 150_000 })
+    const res = spawnSync('node', [exported, '--npm-truth=off'], { encoding: 'utf8', timeout: 150_000 })  // 2026-12-08：镜像用例不依赖公网/不测 npm 真值（测 C14b SKIP 与双结论），显式 off 让 C14d 确定性跳过
     assert.equal(res.status, 1, '③ 双结论必须红（无对账时 rc=0 双行并存 = A 改前形态）\n' + (res.stdout || '').slice(-500))
     assert.match(res.stdout, /FAIL RED DOUBLE_VERDICT C14b release claims match tag/, '③ 必须点名 C14b（反向 mode18 删对账后此断言红）')
   } finally {
@@ -539,4 +613,73 @@ test('F15 ⑨ 锁 liveness：holder pid 存活但非本判据进程 -> 必须清
   assert.equal(status, 0, '⑨ pid 存活但 cmdline 非本判据 ⇒ 僵尸清理后正常跑（A 改前实测 CDP_LOCK_TIMEOUT rc=1）\n' + output.slice(-600))
   assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, '⑨ 不得白等超时（反向 mode20 删 cmdline 校验后此断言红）')
   assert.match(output, /INFO 清理僵尸 chrome 锁/, '⑨ 清理必须留痕')
+})
+test('F16 P4 锁三支：死 pid（ESRCH）⇒ 必须快速清理，不得白等超时', { timeout: 240_000 }, () => {
+  // 构造：锁内容=999999（裸 pid 串，无此进程——ESRCH）；夹具自清同 F15（反向 mode21 删 stale 支后变异版会白等 ⇒ finally 必须清
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', '999999', { flag: 'wx' })
+  try {
+    var f16 = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f16
+  assert.equal(status, 0, 'P4 死 pid ⇒ stale 清理后正常跑（0.15.1 对真死 pid 已清；NaN 形态三支后同堵）\n' + output.slice(-400))
+  assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, 'P4 不得白等超时（反向 mode21 删 stale 支后此断言红）')
+  assert.match(output, /INFO 清理僵尸 chrome 锁（三支判定 stale/, 'P4 三支判定 stale 清理必须留痕')
+})
+
+test('F16b P4 锁三支：pid 不可判内容（NaN 形态）⇒ undecidable 诚实红，不白等 91s', { timeout: 60_000 }, () => {
+  // 构造：锁内容=非 JSON 且非纯数字（Number(...) 为 NaN）——0.15.1 实测白等 91s + CDP_LOCK_TIMEOUT 不清锁的缺陷形态
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', 'garbage-not-a-pid', { flag: 'wx' })
+  try {
+    var f16b = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_CDP_LOCK_MS: '15000' })
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f16b
+  assert.equal(status, 2, 'P4 NaN 形态 ⇒ undecidable ⇒ UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
+  assert.match(output, /EMPTY_STATE_LOCK_UNDECIDABLE: 锁内容 pid 不可判/, 'P4 必须显式点名不可判与缺对象')
+  assert.doesNotMatch(output, /CDP_LOCK_TIMEOUT/, 'P4 不可判不得白等（0.15.1 缺陷形态）')
+})
+
+test('F17-a P5 预算解耦：不可判锁等待窗走 LOCK_LIVENESS_MS（5s 预算实测快红，不得膨胀到总预算）', { timeout: 240_000 }, () => {
+  // 构造：锁内容=不可判 garbage（NaN 形态）；P5 后 undecidable 在 LOCK_LIVENESS_MS 窗内复判、窗满 exit 2（LOCK_LIVENESS_TIMEOUT）
+  writeFileSync('/tmp/dsh-empty-state-chrome.lock', 'garbage-not-a-pid', { flag: 'wx' })
+  try {
+    const t0 = Date.now()
+    var f17a = runCheck(['--print-check-count'], { DSH_EMPTY_STATE_LOCK_LIVENESS_MS: '5000', DSH_EMPTY_STATE_CDP_PORT_MS: '5000' })
+    var dur17a = Date.now() - t0
+  } finally {
+    try { unlinkSync('/tmp/dsh-empty-state-chrome.lock') } catch {}
+  }
+  const { status, output } = f17a
+  assert.equal(status, 2, 'P5 不可判锁 ⇒ 窗满 UNVERIFIED rc=2（不装绿）；实际=' + status + '；尾=' + output.slice(-300))
+  assert.match(output, /EMPTY_STATE_LOCK_LIVENESS_TIMEOUT: 不可判锁等待窗/, 'P5 必须 CAUSE=LOCK_LIVENESS_TIMEOUT（与端口路 CDP_PORT_TIMEOUT 不同名）')
+  assert.ok(dur17a < 8000, 'P5 锁窗 5s 预算必须快红（实测 ' + dur17a + 'ms；反向 22 并回总预算 10s 后此处红——窗口膨胀）')
+})
+
+test('F17-b P5 预算解耦（静态面）：锁路与端口路必须各自引用 BUDGETS，不得回并共用一个数', () => {
+  const src = readFileSync(join(TREE_ROOT, 'scripts', 'check-empty-state.mjs'), 'utf8')  // P5 修：静态断言必须对变异树（TREE）生效——读 ROOT 原仓则反向 22/23 永不红
+  assert.match(src, /acquireLock\(BUDGETS\.lockMs\)/, '锁路必须引用 BUDGETS.lockMs（反向 22 并回 WAIT_TIMEOUT 后此断言红）')
+  assert.match(src, /while \(Date\.now\(\) - started < BUDGETS\.portMs\)/, '端口路必须引用 BUDGETS.portMs（反向 23 并回后此断言红）')
+})
+
+test('F17-c P5 双 CAUSE 分流：锁路 LOCK_LIVENESS_TIMEOUT 与端口路 CDP_PORT_TIMEOUT 必须并存且不同名', () => {
+  const src = readFileSync(join(TREE_ROOT, 'scripts', 'check-empty-state.mjs'), 'utf8')  // P5 修：静态断言必须对变异树（TREE）生效——读 ROOT 原仓则反向 22/23 永不红
+  assert.match(src, /LOCK_LIVENESS_TIMEOUT/, '锁路超时必须具名 LOCK_LIVENESS_TIMEOUT')
+  assert.match(src, /CDP_PORT_TIMEOUT/, '端口路超时必须具名 CDP_PORT_TIMEOUT')
+  assert.notEqual(String(src.match(/LOCK_LIVENESS_TIMEOUT/g)?.length), 0, 'LOCK_LIVENESS_TIMEOUT 至少出现一次')
+})
+
+
+test('F18 P6 空表不算全绿：比率 null 面（源码静态）+ E3.5 五页运行时全绿；0.00 装数必红', { timeout: 300_000 }, () => {
+  // 运行时空表面（total=0）在真实夹具无稳定造法：drop-blocks 大范围会伤结构判据（F6 实测），live503 触发 E5 白名单路径；
+  // 故 P6 红锚以静态源断言把守（=24 兜回 0 时必红），运行时空表面留待 QA 板块数据夹具（如实登记，不装绿）。
+  const src = readFileSync(join(TREE_ROOT, 'web', 'vendor', 'board2-gap.js'), 'utf8')
+  assert.match(src, /\? M \/ N : null/, 'P6 分母 0 ⇒ ratio=null（反向 24 兜回 0 后此断言红）')
+  assert.match(src, /ratio === null \? '未采集'/, 'P6 null 渲染必须是「未采集」（P1 words.emptySet 同源）')
+  const { status, output } = runCheck([])
+  assert.equal(status, 0, '正常树 E 系全绿；实际=' + status + '；尾=' + output.slice(-300))
+  const e35 = output.split(String.fromCharCode(10)).filter((l) => /^PASS E3\.5 /.test(l))
+  assert.ok(e35.length >= 5, 'E3.5 五页全过（实测 ' + e35.length + ' 条）')
 })

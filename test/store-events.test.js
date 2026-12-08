@@ -15,11 +15,11 @@ function acquire(store, line, instanceId, sessionId = 'session-' + line) {
   return store.acquire({ agentId: 'agent-demo', line, sessionId, instanceId, ttlMs: 30000 })
 }
 
-test('schema user_version is 15 and message_events exists', () => {
+test('schema user_version is 16 and message_events exists', () => {  // B2 G12（D1013）：15→16
   const { store, cleanup } = tempStore()
   try {
     const v = store.db.prepare('PRAGMA user_version').get()
-    assert.equal(Object.values(v)[0], 15)
+    assert.equal(Object.values(v)[0], 16)  // B2 G12（D1013）：SCHEMA_VERSION 15→16
     const table = store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'message_events'").get()
     assert.equal(table.name, 'message_events')
   } finally { cleanup() }
@@ -95,7 +95,7 @@ test('migration is re-entrant and does not destroy data', () => {
     second.close()
     const third = new LineStore(path)
     const v = third.db.prepare('PRAGMA user_version').get()
-    assert.equal(Object.values(v)[0], 15)
+    assert.equal(Object.values(v)[0], 16)  // B2 G12（D1013）：SCHEMA_VERSION 15→16
     const table = third.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'message_events'").get()
     assert.equal(table.name, 'message_events')
     third.close()

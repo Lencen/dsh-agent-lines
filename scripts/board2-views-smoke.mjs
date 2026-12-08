@@ -85,6 +85,50 @@ const plugCss = read('web/vendor/board2-plugin.css')
 check('V38 图表/甘特/表格容器自身横滚', ['\.bd-chart', '\.bd-wi-page-gantt-wrap', '\.bd-wi-tablewrap'].every((sel) => new RegExp(sel + '[^{]*\{[^}]*overflow-x: auto').test(plugCss)))
 check('V39 ≤480 各视图单列/KPI 规则齐备', ['#bd-ov-kpi.bd-kpi-grid', 'bd-data-kpi', 'bd-cost-kpis', 'bd-ov-line-grid', 'bd-wi-metrics, .bd-wi-fields', 'bd-tasks-kpi', 'bd-org-kpi-bar'].every((k) => plugCss.includes(k)))
 check('V40 三页含 viewport meta 且无固定宽内联样式', [board, workitem, member].every((h) => /name="viewport"/.test(h)) && ![board, workitem, member].some((h) => /style="[^"]*width:\s*\d{3,}px/.test(h)))
+// P6 追加（B2 2026-12-07）：示例态不得渲染伪造百分比——V41 是 P6「示例数字不得冒充真实百分比」的代码面判据：
+// synthetic 分支行（带 SYNTHETIC_NO_PCT 标记）不得出现 pct、不得带 value=、必须显式「未采集」；真实分支仍须输出 pct%。
+// 反向：把 synthetic 分支改回 value/「pct%」⇒ 本判据必红（test/board-p6-synthetic.test.js 反向表 mode 1）。
+check('V41 工作流示例态不渲染伪造百分比（synthetic 分支无 pct、显式未采集）', (function () {
+  const lines = core.split('\n')
+  const syn = lines.filter(function (ln) { return ln.indexOf('SYNTHETIC_NO_PCT') >= 0 })
+  if (syn.length !== 1) return false
+  const synLine = syn[0]
+  if (/pct/.test(synLine)) return false
+  if (/value=/.test(synLine)) return false
+  if (!/未采集/.test(synLine)) return false
+  const realLines = lines.filter(function (ln) { return /pct \+ '%<\/b>/.test(ln) && ln.indexOf('SYNTHETIC_NO_PCT') < 0 })
+  return realLines.length >= 1
+})())
+
+// G12（B2 0.15.2 D1013）：看板「两个数」——队列急件数 / 普通超龄数；未采集必须显式（同 P1 词表），禁 0 兜底。
+check('V42 看板两个数（急件/超龄）接线且未采集显式', (function () {
+  const coreOk = /priorityQueue/.test(core) && /ovKpi\('队列急件'/.test(core) && /ovKpi\('普通超龄'/.test(core)
+  const naOk = /pq && pq\.available && typeof pq\.urgent === 'number'/.test(core) && /BD2Gap\.reason\('D5'\)/.test(core)
+  const serverSrc = read('lib/board-server.js')
+  const serverOk = /priorityQueue/.test(serverSrc) && /prio IN \('INTERRUPT', 'PRIORITY'\)/.test(serverSrc)
+  const zeroFallback = /(urgent|overAge)[^\n]*\|\| 0/.test(core)
+  return coreOk && naOk && serverOk && !zeroFallback
+})())
+// P6 追加（B2 2026-12-07）：failures/打印**必须**在全部 check 之后——修前此处提前算 failures，导致 P6a/b/c 三条
+// 既不参与退出码也不被打印（判据永远绿=等于没有）。现移到文件末尾统一结算与打印。
+// P6（B1 2026-12-06）：空表不算全绿——V30/V31/V32 三条（ratio/pct 不许 0 装数；示例合成不计数；全仓 0 兜底命中必须逐条登记）
+const gapSrc = read('web/vendor/board2-gap.js')
+check('P6a board2-gap 空表比率 null+未采集（分母 0 不许 0.00）', /\? M \/ N : null/.test(gapSrc) && /ratio === null \? '未采集'/.test(gapSrc), 'gap.js:198 形态')
+check('P6b board2-core 合成路径比率不计数（synthetic ⇒ pct=null 文本未采集）', /pct = synthetic \? null/.test(core) && /阶段 示例（不计进度）/.test(core), 'core.js:67 形态')
+const RATIO_ZERO_WHITELIST = [
+  'web/board-legacy.html:474 旧壳 demo 进度条（legacy 冻结页，sha 锁死不改，豁免登记）',
+]
+const ratioZeroHits = []
+for (const [rp, txt] of Object.entries({ 'web/vendor/board2-gap.js': gapSrc, 'web/vendor/board2-core.js': core, 'web/board-legacy.html': read('web/board-legacy.html') })) {
+  const lines = txt.split('\n')
+  lines.forEach(function (ln, i) {
+    if (/\? [^:?]*\(?[^:?]*\/[^:?]*\)?[^:?]*: 0(?![0-9])/.test(ln) && /\//.test(ln)) {
+      ratioZeroHits.push(rp + ':' + (i + 1) + ' ' + ln.trim().slice(0, 80))
+    }
+  })
+}
+const unregistered = ratioZeroHits.filter(function (h) { return !RATIO_ZERO_WHITELIST.some(function (w) { return h.startsWith(w.split(' ')[0]) }) })
+check('P6c 全仓比率 0 兜底命中必须逐条登记（未登记即红）', unregistered.length === 0, unregistered.length === 0 ? '命中 ' + ratioZeroHits.length + ' 条（全部登记）' : '未登记：' + unregistered.join(' | '))
 const failures = checks.filter((c) => !c.pass)
 for (const c of checks) console.log((c.pass ? 'PASS ' : 'FAIL ') + c.name + (c.detail ? '  ' + c.detail : ''))
 console.log('')

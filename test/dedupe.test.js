@@ -239,7 +239,7 @@ test('CLI task send shares the tool digest and dedupes', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('schema v15 backfills dedupe_digest and uses the dedupe index', () => {
+test('schema v14 库重开升到当前版本并回填 dedupe_digest（v15 判据，B2 后目标=16）', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agent-lines-dedupe-backfill-'))
   try {
     const db = join(dir, 'lines.db')
@@ -252,7 +252,7 @@ test('schema v15 backfills dedupe_digest and uses the dedupe index', () => {
     setup.db.exec('PRAGMA user_version = 14')
     setup.close()
     const reopened = new LineStore(db)
-    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 15)
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version, 16)  // B2 G12（D1013）：v14 库重开升到当前 SCHEMA_VERSION=16（prio 列 additive 同事务；dedupe 回填不变）
     assert.equal(reopened.db.prepare('SELECT dedupe_digest FROM messages WHERE id = ?').get(row.id).dedupe_digest, digest)
     const plan = reopened.db.prepare('EXPLAIN QUERY PLAN SELECT * FROM messages WHERE dedupe_digest = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1').all(digest, 0).map(r => r.detail).join(' ')
     assert.match(plan, /USING INDEX messages_dedupe/)

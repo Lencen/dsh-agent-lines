@@ -68,7 +68,14 @@ async function main() {
     const host = String(opts.host ?? '127.0.0.1')
     const port = Number(opts.port ?? 4090)
     const teamRoot = opts['team-root'] !== undefined ? String(opts['team-root']) : process.env.DSH_AGENT_LINES_TEAM_ROOT
-    const started = await startBoardServer({ dir, dbPath: opts.db, teamRoot, host, port })
+    // 审计⑥（2026-12-07）：priority 口径由 CLI 显式给（缺省落 lib/priority-config.mjs 单源默认），不再读 env
+    const priority = {
+      enabled: opts['priority-enabled'] === true || opts['priority-enabled'] === 'true',
+      urgentWindowMs: opts['priority-urgent-window-ms'],
+      urgentMaxRatio: opts['priority-urgent-max-ratio'],
+      starvationMs: opts['priority-starvation-ms'],
+    }
+    const started = await startBoardServer({ dir, dbPath: opts.db, teamRoot, host, port, priority })
     const { server, url } = started
     console.log('[agent-lines] board: ' + url)
     console.log('[agent-lines] snapshots: ' + dir)

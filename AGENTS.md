@@ -16,8 +16,9 @@
 | Runs inside | the DSH Host process (plugin), not a separate daemon |
 | Default DB | `DSH_HOME/agent-lines/lines.db` (`DSH_HOME` defaults to `~/.dsh`); override with config `dbPath` or env `DSH_AGENT_LINES_DB` |
 | DB mode | SQLite + WAL; file `0600`, directory `0700` |
-| Schema version | **15** (`PRAGMA user_version`); additive migrations only |
+| Schema version | **16** (`PRAGMA user_version`); additive migrations only——B2 G12（D1013）+`prio` 列（NULL=NORMAL 不回填） |
 | Cross-machine | **not supported** (local lease + local SQLite by design) |
+| `messages.prio` | G12（B2 0.15.2 D1013）：急缓三档 `INTERRUPT`\|`PRIORITY`\|`NORMAL`（与平台三档同词表，同源 poller.py:1222，禁自造第四套）；入站未知/缺字段 ⇒ `NORMAL` 兜底；`NULL=NORMAL` 不回填（additive 迁移 15→16）；排序仅在 `priority.enabled=true`（默认关）时参与 claim 双键，未开启时行为与 0.15.1 一致 |
 
 ## 2. Configuration keys
 
@@ -39,6 +40,10 @@
 | `pollMs` | int ms | `500` | Delivery loop tick |
 | `leaseTtlMs` | int ms | `30000` | Owner lease heartbeat |
 | `claimBatch` | int | `20` | Messages claimed per tick |
+| `priority.enabled` | boolean | `false` (G12 D1013) | `true` 开启 claim 双键排序（prio 档降序+created_at 升序）+配额降级+超龄插队；`false` 时与 0.15.1 行为逐字节一致（FIFO 单键，prio 列照存不参与排序） |
+| `priority.urgentWindowMs` | int ms | `60000` (min 1000) | 配额窗口；窗口内 rank=0 急件取件数上限 = `max(4, floor(claimBatch × urgentMaxRatio))`，超限降级 rank1 并记 `urgent_throttled` 事件 |
+| `priority.urgentMaxRatio` | ratio | `0.2` (min 0.05, max 0.9) | 上界 0.9 保证 NORMAL 席位（P1：Q<B）；配额把急件自身的无界积压挡在档外，不转嫁低档 |
+| `priority.starvationMs` | int ms | `1800000` (min 1000) | 超龄 NORMAL 插队阈值（至多一次，幂等标记 `starvation_jump` 事件）；默认对齐既有 defer 阈值口径（30min） |
 | `claimTimeoutMs` | int ms | `30000` | Stale `claimed` requeued after this |
 | `deliveryTimeoutMs` | int ms | `30000` | DSH prompt acceptance timeout |
 | `maxAttempts` | int | `8` | After that a message becomes `failed` |
@@ -56,7 +61,7 @@ Manager-only unless noted. "Delivered" = peer messages addressed to the calling 
 | Tool | Caller | Key parameters | Effect |
 |---|---|---|---|
 | `line_create` | manager | `label` or `lines[]` (`{label,role?,title?}` batch), `replace?`, `force?`, `migrate?(queued|none)`, `bootstrap?`, `agentPreset?`, `workspace?`, `cwd?` | Creates a new Session and registers the line; onboarding is always queued unless config `bootstrapOnCreate:false`; result carries `visibleInSidebar` (waits for `blank=false`); reusing a label returns `created:false`; batch form returns `{created,skipped,failed,counts}` |
-| `line_send` | anyone | `to`, `text`, `kind?(info|request|task|alert)`, `replyTo?`, `noReply?`, `taskRef?`, `parentTaskRef?`, `subteamPolicy?(auto|ask|never)`, `maxMembers?` | Durable enqueue; `task` from non-manager needs manager approval. **0.14.4 起恒返回 `delivery` + `targetLeaseLive` + `targetLive`**；目标不存在/已退役/休眠 -> `delivery:"refused"` + `reason`（不再抛 LINE_NOT_FOUND，调用方勿只靠 try/catch） |
+| `line_send` | anyone | `to`, `text`, `prio?(INTERRUPT|PRIORITY|NORMAL；G12 默认 NORMAL)`, `kind?(info|request|task|alert)`, `replyTo?`, `noReply?`, `taskRef?`, `parentTaskRef?`, `subteamPolicy?(auto|ask|never)`, `maxMembers?` | Durable enqueue; `task` from non-manager needs manager approval. **0.14.4 起恒返回 `delivery` + `targetLeaseLive` + `targetLive`**；目标不存在/已退役/休眠 -> `delivery:"refused"` + `reason`（不再抛 LINE_NOT_FOUND，调用方勿只靠 try/catch） |
 | `line_inbox` | anyone | `limit?`, `includeAcked?` | Read **delivered** messages, does not mark read |
 | `line_ack` | anyone | `messageId` | Marks delivered → acked |
 | `line_status` | anyone | — | Binding/manager/line health (§5) |
@@ -115,7 +120,7 @@ Lifecycle three states (0.10.0+): `active` (delivering), `hibernating` (parked: 
 ## 6. Versioning and gates (before any release)
 
 ```bash
-npm test             # unit tests + docs consistency 22 + bento 15 + business smoke 9 + board smoke 8 + board scripts 30 + views smoke 40
+npm test             # unit tests + docs consistency 22 + bento 15 + business smoke 9 + board smoke 8 + board scripts 30 + views smoke 45
 npm run test:board-e2e -- --require-chrome  # release gate: headless board render; missing Chrome fails (exit 2)
 ```
 

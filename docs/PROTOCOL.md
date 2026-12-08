@@ -57,6 +57,12 @@
 
 **至少一次；在 DSH Session 日志里通过 requestId 实现有效一次。**
 
+### 取件顺序（G12，0.15.2）
+
+**非急件保持 FIFO；急件/超龄件可越序（需启用）。**
+
+急缓档位取自信封 `prio` 字段（INTERRUPT|PRIORITY|NORMAL，与平台三档同词表；未知或缺失按 NORMAL），落库为 `messages.prio` 列（additive，旧行 NULL 等价 NORMAL，不回填）。契约面见 `schema/message.v0_4.json` 的 `prio` 属性与 `AGENTS.md` §1 的映射行。 `priority.enabled=false`（默认）时取件严格按 `created_at` 单键，行为与 0.15.1 一致；显式开启后 claim 双键排序（prio 档 INTERRUPT|PRIORITY|NORMAL 降序 + created_at 升序），配额超限的急件降级与普通件同级混排，超龄普通件至多插队一次。状态机、at-least-once、重试/退避、dedupe、TTL 均不受排序影响。
+
 消息 id 作为 SessionPromptRequest.requestId 传入。相同 requestId 重试时，DSH 返回原来的接受结果，所以“prompt accepted”和“mark delivered”之间崩溃不会在 Session 日志里产生重复消息。队列仍可能显示 queued 并重试，这是预期行为。
 
 这不是分布式 exactly-once：幂等权威是 DSH Session 日志，不是 SQLite 队列。

@@ -6,7 +6,9 @@
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前发布：v0.15.1（2026-12-02；回退位 v0.15.0）——0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG；回退位 v0.15.0（叫醒/重启/投递三态 + 机制台账随包 + 基线棘轮）。
+> 当前发布：v0.15.2（2026-12-08；回退位 v0.15.1）——0.15.2 = G12 急缓插队（默认关闭 D1013；priority.enabled 显式开启；未开启与 0.15.1 行为逐字节一致）+ P0 兼容层（DSH 0.2.2-rc.5 移除 agentTeams API 后团队板可用）；0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG。
+
+> **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
 
 > **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
 
@@ -198,6 +200,14 @@ L1 管理线会话（用户只说目标）
 
 ## 版本能力与业务场景
 
+### 0.15.2
+
+- **G12 急缓插队（默认关闭，D1013）**：`priority.enabled` 控制取件顺序——默认 `false` 时与 0.15.1 行为逐字节一致（单键 FIFO）；开启后急件（INTERRUPT/PRIORITY）与超龄普通件可越序，配额与超龄插队上限保证普通件饥饿有界（自库态；端到端随外部 P1 单 D914，未落地前写「待复验」）。`prio` 列随 SCHEMA_VERSION 16 additive 迁移（NULL=NORMAL 不回填），入站未知值兜底 NORMAL，词表与平台三档同源。
+- **P0 兼容**：DSH 0.2.2-rc.5 移除 agentTeams `tryMembership`/`listMembers` 后团队板与指标降级为显式「未采集」，不再假装有数据。
+- **P1–P6 判据补强**：UNVERIFIED 四态 / npm 真值对账 / 声明态校验 / SKIP 白名单登记 / 双结论互斥 / 示例态不渲染伪造百分比。
+- **P6 渲染补强 + 看板两个数**：进度位改 BD2Gap 机检节点、新增 Chrome 渲染层判据、/api/live 增 priorityQueue（口径与 priority.* 单源，不读 env）。
+- **G9″ 技能归档（插件侧）**：团队目录 `skills/<topic>.md` 只读解析（`loadSkillArchive`），状态 ok/dir-missing/empty/read-error；空集与缺节一律「未采集」，看板总览新增「技能归档」KPI；契约 `schema/team-skills.v0_1.json`，判据 `test/w14-skills-archive.test.js`（含反向 R-G9）。
+- **打包面**：`files` 含 scripts/ 与 schema/；包面文件数不手写（D944），以 `node scripts/check-pack-contents.mjs` 判据为准（internal=0）。
 ### 0.15.1：卡死能看见、对方忙时不再白等、心跳不再白写（已发布 2026-12-02）
 
 - 卡死可见：`line_list` / `line_status` 新增派生 `turn.turnState` —— `thinking` / `stuck` / `idle` / `unknown`（显式不可判，不猜）；阈值 `turnStuckThresholdMs`（默认 120000，env `DSH_LINE_TURN_STUCK_MS` 可覆盖）；零迁移。
@@ -463,6 +473,11 @@ L1 管理线会话（用户只说目标）
     createFrom: manager-line
     maxLines: 16
     childPreset: standard
+    priority:            # G12 急缓插队（0.15.2，默认关闭，D1013）
+      enabled: false      # true 时 claim 双键排序（急件/超龄件可越序；false 与 0.15.1 行为一致）
+      urgentWindowMs: 60000
+      urgentMaxRatio: 0.2
+      starvationMs: 1800000
     lines:
       - label: manager-line
         sessionId: session-lines-manager
@@ -729,7 +744,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.1`（2026-12-02；回退位 `0.15.0`）（维护期）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.15.2`（2026-12-08；回退位 `0.15.1`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 

@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.en.md) | 中文
 
+> 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。
+
+## 0.15.2 (2026-12-08，已发布)
+
+- G12 急缓插队（默认关闭，D1013）：`priority.enabled=false` 默认时 claim 仍单键 FIFO（与 0.15.1 逐字节一致）；显式开启后双键排序（prio 三档 INTERRUPT|PRIORITY|NORMAL 与平台同词表）+ 配额降级（`urgent_throttled`）+ 超龄插队一次（`starvation_jump`）+ 连续窗口去重报警；`prio` 列 additive 迁移（SCHEMA_VERSION 16，NULL=NORMAL 不回填）；**饥饿有界仅自库态**（G12-c 轮数界；端到端随外部 P1 单 D914，未落地前写「待复验」）；看板另加「两个数」（队列急件数 / 普通超龄数，无 prio 列的旧库显式「未采集」不装 0）；PROTOCOL/KNOWN_ISSUES 声明同批变更（G12-g 中英互锁）。
+- P0 兼容：DSH 0.2.2-rc.5 移除 agentTeams `tryMembership`/`listMembers` 后，团队板与指标降级为「未采集」并显式标注，不再假装有数据（详见 KNOWN_ISSUES / README 已知问题行）。
+- P1–P6 判据补强：UNVERIFIED 四态（缺对象不进 PASS 计数）、npm 真值对账（C14d）、声明态校验（C15/C7 待发布期口径）、SKIP 白名单登记（C21）、双结论互斥（RED_DOUBLE_VERDICT）、看板示例态不渲染伪造百分比（V41 + 渲染层 P6R）。
+- P6 渲染补强与看板两个数：示例态进度位改 BD2Gap 机检节点（禁裸「未采集」，E1.5）、新增 Chrome 渲染层判据（真 DOM 验无 null%）、/api/live 增 priorityQueue 且口径与 `priority.*` 单源（不读 env）。
+- 打包面白名单：`files` 含 scripts/ 与 schema/（包内可自跑门禁与契约校验）；包面文件数不手写（D944），以 `node scripts/check-pack-contents.mjs` 判据为准（internal=0）；`schema/message.v0_4.json` 增 `prio` 属性。
+
 ## 0.15.1（2026-12-02）
 
 > **本版定位（用户 2026-12-01 21:2x 拍板）**：**功能版本** —— 判据缺陷修复 **+ 后续要做的功能**，两件合在一个版本发。

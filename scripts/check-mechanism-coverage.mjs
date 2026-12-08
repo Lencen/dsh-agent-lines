@@ -101,7 +101,7 @@ const repo = resolve(repoArg)
 // ---------- 成对断言：随包 criteria/ 与门禁脚本同批（D582 代决 ③） ----------
 // 依赖关系：criteria/ 随包（package.json files 含 "criteria"）时，包内必须同时具备
 //   (a) 判据数据 4 件：empty-state-blocks.json / empty-state-reasons.json / mechanism-baseline.tsv / mechanism-ledger.json
-//   (b) 门禁脚本 8 件：scripts/check-*.mjs
+//   (b) 门禁脚本 10 件：scripts/check-*.mjs（2026-12-07 +check-rerun-consistency.mjs F2 交付闸 D 段）
 // 缺一即「包内判据无执行者」或「执行者无判据」⇒ BLOCKED(fail-closed)，不是 RED：
 //   本检查器只在**仓库态**下可判（包内没有 .git / test），故 rc=4 + 机器可读行 CHECK_NEEDS_REPO。
 //   依据 D429：rc=4 不计入 red 计数（四态分列），因此这里在 judge() 之前返回。
@@ -111,8 +111,8 @@ const repo = resolve(repoArg)
   const listIf = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name) : [])
   const criteriaFiles = listIf(criteriaDir)
   const checkScripts = listIf(scriptsDir).filter(n => /^check-.*\.mjs$/.test(n))
-  const EXPECT_CRITERIA = 4
-  const EXPECT_SCRIPTS = 8
+  const EXPECT_CRITERIA = 5 // P1（B1）：+criteria/expected-skips.json（预期跳过白名单/P1-P6 词表）
+  const EXPECT_SCRIPTS = 10
   if (criteriaFiles.length !== EXPECT_CRITERIA || checkScripts.length !== EXPECT_SCRIPTS) {
     console.error('BLOCKED CHECK_NEEDS_REPO reason=CRITERIA_SCRIPTS_MISMATCH criteria_files=' + criteriaFiles.length + '/' + EXPECT_CRITERIA + ' check_scripts=' + checkScripts.length + '/' + EXPECT_SCRIPTS)
     process.exit(EXIT_DATA)

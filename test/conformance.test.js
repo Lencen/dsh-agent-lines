@@ -270,6 +270,12 @@ test('conformance: schema 文件自约束（0.4 约定）', () => {
   assert.equal(envelope.properties.hop.type, 'integer')
   assert.equal(envelope.properties.hop.minimum, 0)
   assert.deepEqual(envelope.properties.kind.enum, ['info', 'request', 'task', 'alert'])
+  // G12（B2 0.15.2 D1013）：信封 prio 三档与平台同词表，默认 NORMAL；与 store.PRIO_LEVELS / tools 的 enum 必须同值（四源之一）
+  assert.deepEqual(envelope.properties.prio.enum, ['INTERRUPT', 'PRIORITY', 'NORMAL'], '信封 prio 必须是平台三档（禁第四套词表）')
+  assert.equal(envelope.properties.prio.default, 'NORMAL', 'prio 缺省必须是 NORMAL（未知/缺失兜底）')
+  assert.deepEqual(message.properties.prio.enum, envelope.properties.prio.enum, '存储侧 messages.prio 与信封 prio 必须同词表')
+  assert.equal(message.properties.prio.default, 'NORMAL', '存储侧 prio 缺省 NORMAL（旧行 NULL 等价 NORMAL，不回填）')
+  assert.ok(!envelope.required.includes('prio'), 'prio 必须可选（旧信封不带 prio 仍兼容）')
   assert.equal(envelope.properties.noReply.type, 'boolean')
   assert.equal(envelope.properties.ccManager.type, 'boolean')
   assert.deepEqual(bodyDef.required, ['text'])

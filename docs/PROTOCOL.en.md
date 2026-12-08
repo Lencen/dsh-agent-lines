@@ -61,6 +61,12 @@ queued ──claim──> claimed ──prompt accepted──> delivered ──l
 
 **At-least-once, effectively-once in the DSH Session log via `requestId`.**
 
+### Claim ordering (G12, 0.15.2)
+
+**Non-urgent messages stay FIFO; urgent/aged messages may jump ahead (when enabled).**
+
+The urgency tier comes from the envelope `prio` field (INTERRUPT|PRIORITY|NORMAL, the same three-tier vocabulary as the platform; unknown or missing falls back to NORMAL) and is stored in the `messages.prio` column (additive; legacy NULL means NORMAL, never backfilled). Contract surface: the `prio` property in `schema/message.v0_4.json` and the mapping row in `AGENTS.md` §1. With `priority.enabled=false` (default) claims are strictly ordered by `created_at` alone, identical to 0.15.1; when explicitly enabled, claim orders by two keys (prio tier INTERRUPT|PRIORITY|NORMAL descending, then `created_at` ascending), quota-exceeded urgent messages degrade to the same tier as normal ones, and an aged normal message may jump the queue at most once. The state machine, at-least-once delivery, retry/backoff, dedupe, and TTL are unaffected by ordering.
+
 The message id is passed as `SessionPromptRequest.requestId`. DSH returns the original acceptance when the same requestId is retried, so a crash between "prompt accepted" and "mark delivered" does not duplicate the Session message. The queue may still show `queued` and retry; that is expected.
 
 This is not a distributed exactly-once guarantee: the DSH Session log is the idempotency authority, not the SQLite queue.

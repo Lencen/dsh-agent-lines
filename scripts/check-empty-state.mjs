@@ -14,9 +14,9 @@
  *   node scripts/check-empty-state.mjs . --selftest
  *   node scripts/check-empty-state.mjs . --viewport=390 --touch
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync, readdirSync } from 'node:fs'
 import { tmpdir, loadavg } from 'node:os'
 import { join, resolve, basename } from 'node:path'
 import { LineStore } from '../lib/store.js'
@@ -67,6 +67,13 @@ const repoArg = val('--repo') || ''
 const repo = resolve(repoArg || '.')
 const onlyRaw = val('--only') || ''
 const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
+// P4（B1 2026-12-06）：锁健康三支判定——口径复用 lions/scripts/check-instance-lock.cjs:104-118
+// （TOLERANCE_S=2，单向：procStart > lockMtime + TOLERANCE ⇒ stale；三态 ok/stale/undecidable）。
+// 不跨仓 import：lions 是唯一口径源，此处是带溯源头的最小实现；E5.4 对账漂移（上游变更 ⇒ 红）。
+const LOCK_TOLERANCE_S = 2  // 必须与 lions 上游同值同向（E5.4 漂移校验把守）
+const LIONS_LOCK_UPSTREAM = '/home/xiaoqi/lions/scripts/check-instance-lock.cjs'
+
+const unverifiedSkips = []  // P4 上移顶层：acquireLock（锁三支）在主判函数前运行，函数内声明会 TDZ
 const want = (id) => only.length === 0 || only.some((o) => id === o || id.startsWith(o + '.'))
 const viewport = Number(val('--viewport') || 1440)
 const injectArg = String(val('--inject') || '')
@@ -180,15 +187,55 @@ function runSelftest () {
   }
   console.log('E7.4 码点自测: ' + (cpOk ? 'PASS (' + CODEPOINT_CASES.length + ' 例)' : 'FAIL'))
   console.log('E1.2 selftest: ' + (bad ? 'FAIL (' + bad + ')' : 'PASS (' + samples.length + ' 样本)'))
-  return bad === 0 && cpOk
+  // P4（B1 2026-12-06）：锁健康三支自测（E5.3）——死 pid ⇒ stale；pid 不可判内容 ⇒ undecidable（0.15.1 NaN 白等 91s 实测缺陷堵死）；本判据 pid ⇒ ok。
+  let lockOk = true
+  const tmpLock = join(tmpdir(), 'dsh-empty-state-selftest-lock-' + process.pid + '.json')
+  try {
+    writeFileSync(tmpLock, JSON.stringify({ pid: 999999, argv: [] }))
+    const h1 = judgeLockHealth(tmpLock)
+    const p1 = h1.verdict === 'stale'
+    if (!p1) lockOk = false
+    console.log((p1 ? 'PASS ' : 'FAIL ') + 'E5.3 selftest 锁三支 dead-pid=stale（实测 ' + h1.verdict + '）')
+    writeFileSync(tmpLock, 'not-json-and-no-pid')
+    const h2 = judgeLockHealth(tmpLock)
+    const p2 = h2.verdict === 'undecidable'
+    if (!p2) lockOk = false
+    console.log((p2 ? 'PASS ' : 'FAIL ') + 'E5.3 selftest 锁三支 pid不可判=undecidable（实测 ' + h2.verdict + '——NaN 白等 91s 缺陷已堵）')
+    writeFileSync(tmpLock, JSON.stringify({ pid: process.pid, argv: ['check-empty-state'] }))
+    const h3 = judgeLockHealth(tmpLock)
+    const p3 = h3.verdict === 'ok'
+    if (!p3) lockOk = false
+    console.log((p3 ? 'PASS ' : 'FAIL ') + 'E5.3 selftest 锁三支 self=ok（实测 ' + h3.verdict + '）')
+  } finally { try { unlinkSync(tmpLock) } catch {} }
+  console.log('E5.3 锁三支自测: ' + (lockOk ? 'PASS' : 'FAIL'))
+  // P4：E5.4 锁口径漂移校验（挂 selftest 面，不进 judged——criteria/empty-state-blocks.json 是 QA 事实源，本判据不碰）。
+  // TOLERANCE_S 与单向方向必须与 lions 上游一致（上游变更 ⇒ 红）；上游缺失（非源仓环境）⇒ selftest 面诚实红。
+  let e54Ok = true
+  let e54Found = false
+  try {
+    const up = String(readFileSync(LIONS_LOCK_UPSTREAM, 'utf8'))
+    const tolUp = Number((up.match(/TOLERANCE_S\s*=\s*(\d+)/) || [])[1] || NaN)
+    const oneWay = /procStart\s*>\s*(lockMtime|mtime)/.test(up)
+    e54Found = Number.isFinite(tolUp)
+    if (e54Found && tolUp === LOCK_TOLERANCE_S && oneWay) console.log('PASS E5.4 selftest 锁口径漂移 vs lions（tolerance=' + tolUp + 's 单向一致）')
+    else if (e54Found) { e54Ok = false; console.log('FAIL E5.4 selftest 锁口径漂移：上游 TOLERANCE_S=' + tolUp + ' 单向=' + oneWay + ' vs 本地 ' + LOCK_TOLERANCE_S + 's 单向——口径漂移必须同步（lions 是唯一口径源）') }
+  } catch {}
+  if (!e54Found) { e54Ok = false; console.log('FAIL E5.4 selftest 锁口径漂移：缺对象:lions 上游 ' + LIONS_LOCK_UPSTREAM + '（非源仓环境按 P1 四态——selftest 面诚实红，不白名单装绿）') }
+  console.log('E5.4 锁口径漂移自测: ' + (e54Ok ? 'PASS' : 'FAIL'))
+  return bad === 0 && cpOk && lockOk && e54Ok
 }
 
 if (selftestOnly) process.exit(runSelftest() ? 0 : 1)
 
 const chrome = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean).find((p) => existsSync(p))
 if (!chrome) {
-  console.log('EMPTY_STATE: SKIP (找不到 Chrome；请设 CHROME_PATH)')
-  process.exit(0)
+  // P1（B1 2026-12-06）：缺数据不许装绿——Chrome 缺位按白名单计预期跳过（INFO rc=0）；
+  // 未登记 ⇒ UNVERIFIED rc=2，不再裸 exit 0 装绿。白名单与 docs 门禁同源（criteria/expected-skips.json）。
+  const expected = isExpectedSkipPair('EMPTY_STATE chrome', 'chrome')  // P1（B1）：函数声明提升，此处可用
+  console.log(expected
+    ? 'EMPTY_STATE: SKIP-EXPECTED (缺对象:chrome; 白名单 criteria/expected-skips.json 登记)'
+    : 'EMPTY_STATE: UNVERIFIED (缺对象:chrome; 未登记白名单)')
+  process.exit(expected ? 0 : 2)
 }
 if (!existsSync(join(repo, 'web/vendor/board2-gap.js'))) {
   console.log('FAIL 找不到 web/vendor/board2-gap.js（请在仓库根运行，或用第一个参数指仓库）')
@@ -227,11 +274,68 @@ console.log('INFO fixture team-board.json md5=' + createHash('md5').update(board
 const { server, url } = await startBoardServer({ dir, dbPath, teamRoot, host: '127.0.0.1', port: 0, board2: true, injectLive503: injectArg === 'live503' })
 // CDP 独占（Lead 要求）：同机多个门禁/e2e 同时起 chrome 会抢端口与 profile，用文件锁串行；
 // 等待上限 WAIT_TIMEOUT，超时直接失败而不是随机端口硬撞
-// Lead 12:42 锁协议：同一时刻只能有一个 chrome 门禁；等待上限可配（默认 90s，避免 node --test 并行自撞）。
-const WAIT_TIMEOUT = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || 90000)
+// P5（B1 2026-12-06）：活性检查与计时解耦——锁等待与端口轮询两条路各自预算（PLAN-0.15.2 §2 P5）。
+// DSH_EMPTY_STATE_CDP_LOCK_MS 保留为兼容别名（按 2/3 拆锁路、1/3 拆端口路，总不变；打 DEPRECATED 警告一个版本）。
+function resolveBudgets () {
+  const lockEnv = process.env.DSH_EMPTY_STATE_LOCK_LIVENESS_MS
+  const portEnv = process.env.DSH_EMPTY_STATE_CDP_PORT_MS
+  let lockMs = Number(lockEnv || 60000)
+  let portMs = Number(portEnv || 30000)
+  const legacy = Number(process.env.DSH_EMPTY_STATE_CDP_LOCK_MS || NaN)
+  // P5 修：显式新 env 优先——legacy 只在两个新 env 都未设时按 2/3+1/3 兼容拆分（否则测试基座注入的 CDP_LOCK_MS=180000 会压掉夹具显式预算，F17-a 实测 120s 膨胀即此）
+  if (Number.isFinite(legacy) && lockEnv === undefined && portEnv === undefined) {
+    lockMs = Math.round(legacy * 2 / 3); portMs = legacy - lockMs  // 兼容：总预算不变，行为等价
+    console.log('WARN DEPRECATED DSH_EMPTY_STATE_CDP_LOCK_MS=' + legacy + '（P5 已拆 DSH_EMPTY_STATE_LOCK_LIVENESS_MS + DSH_EMPTY_STATE_CDP_PORT_MS；本别名按 2/3+1/3 拆分，警告一个版本）')
+  }
+  return { lockMs, portMs }
+}
+const BUDGETS = resolveBudgets()
+const WAIT_TIMEOUT = BUDGETS.lockMs + BUDGETS.portMs  // 兼容别名（F17 静态断言把守：锁路/端口路不得回并共用一个数）
 // GATE 协议行：起停各写一行，别人看到 GATE-START 就不抢 chrome（Lead 12:42 定）。
 console.log('GATE-START ' + process.pid + ' ' + process.argv.slice(2).join(' '))
 const LOCK_FILE = join(tmpdir(), 'dsh-empty-state-chrome.lock')
+let _CLK_TCK_CACHE = null
+function clkTck () {
+  if (_CLK_TCK_CACHE !== null) return _CLK_TCK_CACHE
+  try { _CLK_TCK_CACHE = Number(spawnSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 2000 }).stdout.trim()) || 100 } catch { _CLK_TCK_CACHE = 100 }
+  return _CLK_TCK_CACHE
+}
+function judgeLockHealth (lockPath) {
+  let holder = NaN
+  let holderCmd = ''
+  let lockMtimeMs = NaN
+  try {
+    const raw = String(readFileSync(lockPath, 'utf8')).trim()
+    lockMtimeMs = statSync(lockPath).mtimeMs
+    try {
+      const j = JSON.parse(raw)
+      if (j && typeof j === 'object') {
+        holder = Number(j.pid)
+        holderCmd = Array.isArray(j.argv) ? j.argv.join(' ') : (j.argv ? String(j.argv) : '')
+      } else holder = Number(raw)  // P4 修：裸数字串（JSON.parse('999999') 返回数字而非对象）——原逻辑 j.pid=undefined ⇒ NaN 误判 undecidable，F15/F16 夹具即此形态
+    } catch { holder = Number(raw) }
+  } catch { return { verdict: 'undecidable', holder, holderCmd, why: '锁文件不可读' } }
+  if (!Number.isInteger(holder) || holder <= 0) return { verdict: 'undecidable', holder, holderCmd, why: '锁内容 pid 不可判（NaN/非正整数）——不白等、不误清，按 P1 四态诚实红' }
+  let alive = true
+  try { process.kill(holder, 0) } catch (err) { alive = err.code === 'EPERM' }
+  if (!alive) return { verdict: 'stale', holder, holderCmd, why: 'pid ' + holder + ' 不存在（ESRCH）' }
+  let cmdline = ''
+  try { cmdline = readFileSync('/proc/' + holder + '/cmdline', 'utf8').replace(/\0/g, ' ') } catch {}
+  if (cmdline && !cmdline.includes('check-empty-state')) return { verdict: 'stale', holder, holderCmd: cmdline, why: 'pid ' + holder + ' 存活但 cmdline 非本判据（僵尸/复用）' }
+  if (cmdline && cmdline.includes('check-empty-state')) return { verdict: 'ok', holder, holderCmd: cmdline, why: '本判据进程真占用' }
+  // cmdline 不可读：lions 单向口径兜底——procStart > lockMtime+TOLERANCE ⇒ stale（老锁）；否则保守 ok。
+  try {
+    const stat = String(readFileSync('/proc/' + holder + '/stat', 'utf8'))
+    const after = stat.slice(stat.lastIndexOf(')') + 2)
+    const starttimeTicks = Number(after.split(' ')[19])
+    const btimeSec = Number((String(readFileSync('/proc/stat', 'utf8')).split('\n').find((l) => l.startsWith('btime ')) || 'btime 0').split(/\s+/)[1])
+    const procStartMs = (btimeSec + starttimeTicks / clkTck()) * 1000
+    if (procStartMs > lockMtimeMs + LOCK_TOLERANCE_S * 1000) return { verdict: 'stale', holder, holderCmd, why: 'cmdline 不可读；lions 单向口径 procStart>lockMtime+2s ⇒ 老锁' }
+    return { verdict: 'ok', holder, holderCmd, why: 'cmdline 不可读；lions 口径 procStart<=lockMtime+2s ⇒ 保守按真占用等' }
+  } catch {
+    return { verdict: 'undecidable', holder, holderCmd, why: 'cmdline 与 btime/starttime 均不可读——三源尽失，诚实红不白等' }
+  }
+}
 async function acquireLock (timeoutMs) {
   const started = Date.now()
   for (;;) {
@@ -249,34 +353,42 @@ async function acquireLock (timeoutMs) {
         const raw = String(readFileSync(LOCK_FILE, 'utf8')).trim()
         try { const j = JSON.parse(raw); holder = Number(j.pid); holderCmd = String(j.argv || []).join(' ') } catch { holder = Number(raw) }
       } catch {}
-      if (Number.isInteger(holder) && holder > 0) {
-        let alive = true
-        try { process.kill(holder, 0) } catch (err) { alive = err.code === 'EPERM' }
-        if (alive) {
-          try { holderCmd = readFileSync('/proc/' + holder + '/cmdline', 'utf8').replace(/\0/g, ' ') } catch { /* /proc 读不到按存活处理 */ }
-          if (holderCmd && !holderCmd.includes('check-empty-state')) alive = false
-        }
-        if (!alive) {
-          try {
-            unlinkSync(LOCK_FILE)
-            console.log('INFO 清理僵尸 chrome 锁（持锁 pid=' + holder + ' 已不存在或非本判据进程）：' + LOCK_FILE)
-            continue
-          } catch (err) {
-            // ⑨：删不掉必须显式报（root 属主锁 EPERM/EACCES），不许静默吞掉转 90s 超时。
-            if (err.code === 'EPERM' || err.code === 'EACCES') {
-              console.log('FAIL RED LOCK_STALE_UNREMOVABLE holder=' + holder + '（⑨：僵尸锁删不掉 ' + err.code + '，需 root 清理 ' + LOCK_FILE + '）')
-              process.exit(1)
-            }
-            throw err
+      // P4：三支判定（可判死=清、可判活=等、不可判=诚实红不白等）——0.15.1 的 NaN 形态白等 91s 缺陷实测堵死。
+      const h = judgeLockHealth(LOCK_FILE)
+      if (h.verdict === 'stale') {
+        try {
+          unlinkSync(LOCK_FILE)
+          console.log('INFO 清理僵尸 chrome 锁（三支判定 stale：' + h.why + '）：' + LOCK_FILE)
+          continue
+        } catch (err) {
+          // ⑨：删不掉必须显式报（root 属主锁 EPERM/EACCES），不许静默吞掉转 90s 超时。
+          if (err.code === 'EPERM' || err.code === 'EACCES') {
+            console.log('FAIL RED LOCK_STALE_UNREMOVABLE holder=' + h.holder + '（⑨：僵尸锁删不掉 ' + err.code + '，需 root 清理 ' + LOCK_FILE + '）')
+            process.exit(1)
           }
+          throw err
         }
       }
-      if (Date.now() - started > timeoutMs) throw new Error('CDP_LOCK_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
+      if (h.verdict === 'undecidable') {
+        // P4+P5：不可判不误清——在 LOCK_LIVENESS_MS 锁龄窗内每 200ms 复判（PLAN-0.15.2 §2 P4 的 LOCK_UNVERIFIABLE 出口具名化），
+        // 窗满才按 P1 四态 UNVERIFIED 退（CAUSE=LOCK_LIVENESS_TIMEOUT，与端口路 CDP_PORT_TIMEOUT 不同名——G-P5-c）。
+        if (Date.now() - started > timeoutMs) {
+          console.log('EMPTY_STATE_LOCK_UNDECIDABLE: ' + h.why + '（缺对象:锁内容可判性）')
+          console.log('EMPTY_STATE_LOCK_LIVENESS_TIMEOUT: 不可判锁等待窗（' + timeoutMs + 'ms）满——诚实红不白等、不误清')
+          unverifiedSkips.push('E5.3 锁健康（undecidable：' + h.why + '）')
+          console.log('GATE-END ' + process.pid + ' undecidable-lock')
+          process.exit(2)
+        }
+        await new Promise((r) => setTimeout(r, 200))
+        continue
+      }
+      // P5：锁路超时 CAUSE=LOCK_LIVENESS_TIMEOUT（与端口路 CDP_PORT_TIMEOUT 不同名——G-P5-c 双 CAUSE 分流）。
+      if (Date.now() - started > timeoutMs) throw new Error('LOCK_LIVENESS_TIMEOUT: 另一个门禁正占用 chrome（' + LOCK_FILE + '，holder=' + holder + '）')
       await new Promise((r) => setTimeout(r, 200))
     }
   }
 }
-const releaseLock = await acquireLock(WAIT_TIMEOUT)
+const releaseLock = await acquireLock(BUDGETS.lockMs)  // P5：锁路预算（F17-a 时序红锚把守）
 // CDP 端口独占（Lead 2026-11-25T03:21）：用 --remote-debugging-port=0 让 Chrome 自选空闲端口，
 // 再从 <user-data-dir>/DevToolsActivePort 第一行读实际端口；避免 9400+random 撞号与崩溃残留占用
 const chromeProfile = join(dir, 'chrome-profile')
@@ -284,7 +396,7 @@ const chromeProc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-g
 const port = await (async () => {
   const active = join(chromeProfile, 'DevToolsActivePort')
   const started = Date.now()
-  while (Date.now() - started < WAIT_TIMEOUT) {
+  while (Date.now() - started < BUDGETS.portMs) {  // P5：端口路预算（F17-b 静态红锚把守）
     try {
       const line = readFileSync(active, 'utf8').split('\n')[0].trim()
       if (/^\d+$/.test(line)) return Number(line)
@@ -296,9 +408,30 @@ const port = await (async () => {
 
 const BANNER = "(function(){var s=document.querySelector('[data-gap-banner]');if(!s)return JSON.stringify({ok:false,text:'',count:null,total:null,absent:null,missing:''});var vis=s.getClientRects().length>0&&getComputedStyle(s).display!=='none'&&getComputedStyle(s).visibility!=='hidden';return JSON.stringify({ok:true,text:(s.textContent||'').trim(),count:s.getAttribute('data-unavailable-count'),total:s.getAttribute('data-unavailable-total'),absent:s.getAttribute('data-unavailable-absent'),missing:s.getAttribute('data-unavailable-missing')||'',show:s.getAttribute('data-gap-show'),ratio:s.getAttribute('data-gap-ratio'),thr3:s.getAttribute('data-gap-threshold3'),thr50:s.getAttribute('data-gap-threshold50'),hidden:!!s.hidden,visible:!!vis})})()"
 const skips = []
+// P1（B1 2026-12-06）：预期跳过（白名单登记）计 INFO；未登记 ⇒ unverifiedSkips（UNVERIFIED rc=2）。
+// 白名单与 docs 门禁同源：criteria/expected-skips.json（check 全名或「短名+空格」前缀匹配，防 E5.1 误配 E5.10）。
+function loadExpectedSkips(root) {
+  try { return JSON.parse(readFileSync(join(root, 'criteria/expected-skips.json'), 'utf8')) } catch { return null }
+}
+function isExpectedSkipName(name) {
+  const wl = loadExpectedSkips(repo)
+  if (wl === null || !Array.isArray(wl.skips)) return false
+  return wl.skips.some(s => s && (s.check === name || name.startsWith(String(s.check) + ' ')))
+}
+function isExpectedSkipPair(checkName, missingObject) {
+  const wl = loadExpectedSkips(repo)
+  if (wl === null || !Array.isArray(wl.skips)) return false
+  return wl.skips.some(s => s && s.check === checkName && s.missing === missingObject)
+}
 let checks = 0
 const check = (name, pass, detail) => { checks += 1; if (!pass) contentFailures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
-const skip = (name, why) => { skips.push(name + '（' + why + '）'); console.log('SKIP ' + name + '  ' + why) }
+const skip = (name, why) => {
+  // P1（B1）：分流——登记=SKIP-EXPECTED（进 skips，rc 不受影响）；未登记=SKIP-UNVERIFIED（进 unverifiedSkips ⇒ rc=2）。
+  const registered = isExpectedSkipName(name)
+  if (registered) skips.push(name + '（' + why + '）')
+  else unverifiedSkips.push(name + '（' + why + '）')
+  console.log((registered ? 'SKIP-EXPECTED ' : 'SKIP-UNVERIFIED ') + name + '  ' + why + (registered ? '（白名单 criteria/expected-skips.json 登记）' : '（未登记⇒UNVERIFIED rc=2）'))
+}
 // v1.6 预置项：只记录/打印，不计入 judged（Lead 03:50：不得计入「已判」条文数）
 let preinstallCount = 0
 const checkPre = (name, pass, detail) => { preinstallCount += 1; if (!pass) contentFailures.push(name + (detail ? ': ' + detail : '')); console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
@@ -309,7 +442,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // 预算可被判据侧覆盖（C2-b 用 DSH_EMPTY_STATE_READY_BUDGET_MS=1200 造「超预算」）；产品默认仍是 15s。
 const READY_BUDGET_MS = Number(process.env.DSH_EMPTY_STATE_READY_BUDGET_MS || 15_000)
 // ① RED_JUDGED_DROP：基线 judged（判据全量 114 条，qa 基线件）；0 = 关闭比对（子集跑逃生阀）
-const BASELINE_JUDGED = Number(process.env.DSH_EMPTY_STATE_BASELINE_JUDGED || 114)
+const BASELINE_JUDGED = Number(process.env.DSH_EMPTY_STATE_BASELINE_JUDGED || 119)  // P6：E3.5 空表比率面每页一条（114+5=119）
 const READY_POLL_MS = 500
 const readinessTimeout = []
 // 因「时序未就绪」而整页跳过内容判据的页面（fail-closed 留痕，便于断言「红在时序不红在内容」）
@@ -787,12 +920,14 @@ try {
       check('E3.0 ' + p.page + ' 块容器 data-block 全覆盖', noAnchor.length === 0, 'blocks=' + total + ' 缺属性=[' + noAnchor.map((x) => x.id).join(',') + ']')
       // 阈值决策（SPEC :130 / Lead 03:42）：show = M>=3 || (N>0 && M/N>=0.5)；M=0 或 N=0 不显示
       const M = Number(b.count); const N2 = Number(b.total)
-      const ratio = N2 > 0 ? M / N2 : 0
-      const thr3 = M >= 3; const thr50 = N2 > 0 && ratio >= 0.5
+      const ratio = N2 > 0 ? M / N2 : null  // P6：分母 0 ⇒ 比率不存在（与 board2-gap.js 同口径）
+      const thr3 = M >= 3; const thr50 = N2 > 0 && ratio !== null && ratio >= 0.5
       const wantShow = thr3 || thr50
-      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + ratio.toFixed(2) + ' hit3=' + thr3 + ' hit50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
+      const thrDetail = 'M=' + M + ' N=' + N2 + ' ratio=' + (ratio === null ? '未采集' : ratio.toFixed(2)) + ' hit3=' + thr3 + ' hit50=' + thr50 + ' show=' + b.show + ' visible=' + b.visible
       check('E3.1 ' + p.page + ' 页内总述「本页 N 块中 M 块未采集」', !!m && Number(m[1]) === total, 'text=' + String(b.text || '').slice(0, 46) + ' ' + thrDetail)
       check('E3.4 ' + p.page + ' 阈值决策与可见性一致（M>=3 或 >=50% 才显示）', String(b.show) === String(wantShow) && (b.hidden === !wantShow) && (b.visible === wantShow), thrDetail)
+      // P6：空表比率面——total=0 时 data-gap-ratio 必须是「未采集」（P1 words.emptySet 同源），0.00 装数必红。
+      check('E3.5 ' + p.page + ' 空表比率必须未采集（分母 0 不许 0.00 装数）', Number(b.total) === 0 ? String(b.ratio) === '未采集' : /\d/.test(String(b.ratio)), 'ratio=' + String(b.ratio) + ' total=' + String(b.total))
       // E3.2 亦承担载体断言（与 QA 取证器同字段名）：banner 必须同时带 .bd-info-banner 与 data-gap-banner，
       // 且每页恰 1 个这样的元素；.bd-demo-note 必须存在于页面（旧 demo/L1.5 提示不得占用 .bd-info-banner）
       const carrierExpr = "(function(){var s=document.querySelectorAll('[data-gap-banner]');var ok=s.length===1&&s[0].classList.contains('bd-info-banner')&&s[0].classList.contains('bd-gap-banner');return JSON.stringify({n:s.length,cls:s.length?s[0].className:'',demo:document.querySelectorAll('.bd-demo-note').length,ok:!!ok})})()"
@@ -974,7 +1109,7 @@ try {
   if (unstableSkipped.length > 0) console.log('EMPTY_STATE_PAGES_SKIPPED: n=' + unstableSkipped.length + stateTag + ' pages=' + unstableSkipped.join(',') + ' 因=unstable（⑩③：跳页独立信号，并入 RED_JUDGED_DROP 观测）')
   // 显式分项：8 条 selftest PASS 与正式判据 PASS 打在同一串、只靠前缀区分 = 隐藏变量；
   // 分项输出后判据才能「judged / PASS 行 = judged+preinstall+selftest」并列断言（C2-a）。
-  const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length
+  const selftestCases = CODEPOINT_CASES.length + SELFTEST_CASES.length + 4  // P4：E5.3 锁三支 + E5.4 漂移（selftest 面新增 4 行 PASS，F3 防抵消账目同步）
   console.log('EMPTY_STATE_COUNTS: judged=' + checks + ' preinstall=' + preinstallCount + ' skipped=' + skips.length + ' selftest=' + selftestCases)
   // Lead 0.15.1 ②：新增结构化两行——被判页清单 / 时序跳过页清单（EMPTY_STATE_COUNTS 分项保留）
   console.log('EMPTY_STATE_CONTENT_JUDGED_PAGES: pages=' + contentJudgedPages.length + '  ' + (contentJudgedPages.length ? contentJudgedPages.join(' ｜ ') : '（none）'))
@@ -1001,10 +1136,10 @@ try {
   }
   // ⑫ --json 定为标准取证接口：四件明文 checks/failures/skips/readinessTimeout。
   // failures = ⑬ 拆域三数组的合并视图（保留三域字段不删，⑫ 字面口径回归 feb520e:860）。
-  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, readinessTimeout, contentJudgedPages, timingSkipped }))
+  if (jsonOut) console.log(JSON.stringify({ checks, failures: [...contentFailures, ...collectFailures, ...selftestFailures], contentFailures, collectFailures, selftestFailures, budgetOverrun, unstableSkipped, skips, unverified: unverifiedSkips.length, readinessTimeout, contentJudgedPages, timingSkipped })) // P1（B1）：unverified=意外 SKIP 数（⑫ 四件扩展）
   // 未就绪也算红（时序违约），但红因与内容违约分开：timingSkipped 页面不产生内容 FAIL 行。
   // ⑥：超支轮也算红（UNRELIABLE 整轮不得 PASS——含超支后 predicate 才真的场景）。
-  process.exitCode = (contentFailures.length + collectFailures.length + selftestFailures.length > 0 || budgetOverrun.length > 0 || readinessTimeout.length > 0) ? 1 : 0
+  process.exitCode = (contentFailures.length + collectFailures.length + selftestFailures.length > 0 || budgetOverrun.length > 0 || readinessTimeout.length > 0) ? 1 : (unverifiedSkips.length > 0 ? 2 : 0) // P1（B1）：页面级意外 SKIP（未登记白名单）⇒ UNVERIFIED rc=2；登记态 E5.1/E5.2 计 INFO 不红
 } finally {
   console.log('GATE-END ' + process.pid)
   try { if (ws) ws.close() } catch {}

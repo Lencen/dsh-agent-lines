@@ -88,6 +88,16 @@
         "alert"
       ]
     },
+    "prio": {
+      "type": "string",
+      "enum": [
+        "INTERRUPT",
+        "PRIORITY",
+        "NORMAL"
+      ],
+      "default": "NORMAL",
+      "description": "G12（0.15.2 D1013）：急缓三档，与平台同词表（INTERRUPT|PRIORITY|NORMAL）；未知/缺失按 NORMAL，第四套词表不认。"
+    },
     "ccManager": {
       "type": "boolean",
       "description": "可选：同时抄送上级线"

@@ -2,6 +2,16 @@
 
 English | [中文](CHANGELOG.md)
 
+> Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
+
+## 0.15.2 (2026-12-08, released)
+
+- G12 urgent priority (default off, D1013): with `priority.enabled=false` (default) claim stays single-key FIFO (byte-identical to 0.15.1); when explicitly enabled: two-key ordering (prio tiers INTERRUPT|PRIORITY|NORMAL aligned with the platform), quota degradation (`urgent_throttled`), at-most-once aged jump (`starvation_jump`), and deduplicated consecutive-window alarms; additive `prio` column migration (SCHEMA_VERSION 16, NULL=NORMAL, no backfill); **starvation bound is self-DB only** (G12-c round form; end-to-end depends on external P1 ticket D914 and stays "pending re-verification"); the board also grows the two numbers (queued urgent / over-age normal, with an explicit "not collected" state on pre-prio databases); PROTOCOL/KNOWN_ISSUES declarations changed in the same batch (G12-g bilingual lock).
+- P0 compatibility: after DSH 0.2.2-rc.5 removed agentTeams `tryMembership`/`listMembers`, the team board and metrics degrade to an explicit "not collected" state instead of pretending to have data (see KNOWN_ISSUES / README known-issue line).
+- P1-P6 criteria hardening: UNVERIFIED four states (missing objects never count as PASS), npm truth reconciliation (C14d), declared-state checks (C15/C7 pending-period semantics), SKIP whitelist registration (C21), mutually exclusive verdicts (RED_DOUBLE_VERDICT), and no fabricated percentages on example data (V41 + render-level P6R).
+- P6 render hardening and board two numbers: the example-state progress cell now uses a BD2Gap machine-checkable node (no bare "not collected", E1.5), a new Chrome render-level criterion proves the real DOM has no null%, and /api/live gains priorityQueue whose values come from the single `priority.*` source (no env reads).
+- Packaging whitelist: `files` ships scripts/ and schema/ (gates and contract checks run from inside the package); the pack file count is not written by hand (D944) - the `node scripts/check-pack-contents.mjs` criterion is the source of truth (internal=0); `schema/message.v0_4.json` gains the `prio` property.
+
 ## 0.15.1 (2026-12-02)
 
 > **Scope (user decision, 2026-12-01 21:2x)**: a **feature release** — criteria defect fixes **plus the next planned features**, shipped together.

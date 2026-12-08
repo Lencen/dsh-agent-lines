@@ -26,7 +26,7 @@ test('schema v15 has lifecycle/title/line_events/message_events/protocol_version
     const eventCols = store.db.prepare('PRAGMA table_info(line_events)').all().map(c => c.name)
     for (const name of ['id', 'line_id', 'action', 'old_session_id', 'new_session_id', 'reason', 'created_at']) assert.ok(eventCols.includes(name), name)
     assert.ok(store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='message_events'").get(), 'message_events table missing')
-    assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 15)
+    assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 16)  // B2 G12（D1013）：SCHEMA_VERSION 15→16（prio 列 additive，NULL=NORMAL）
   } finally { cleanup() }
 })
 
@@ -113,7 +113,7 @@ test('v6 database migrates additively to v14', () => {
     try {
       const columns = store.db.prepare('PRAGMA table_info(lines)').all().map(c => c.name)
       for (const name of ['title', 'lifecycle', 'generation', 'rebind_at', 'rebind_from']) assert.ok(columns.includes(name), name)
-      assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 15)
+      assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 16)  // B2 G12（D1013）：SCHEMA_VERSION 15→16（prio 列 additive，NULL=NORMAL）
       assert.equal(store.getLineRow('agent-demo', 'writer').lifecycle, 'active')
     } finally { store.close() }
   } finally { rmSync(dir, { recursive: true, force: true }) }

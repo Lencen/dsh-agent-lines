@@ -14,6 +14,21 @@
 └── protocols/ retros/ announcements/ reports/ summaries/   # optional
 ```
 
+## 1.5 Skill archive (skills/, 0.15.2 G9″)
+
+A team directory may add `skills/`: one file per skill, named `skills/<topic>.md` (experience becomes team assets instead of living in the Lead's memory; read-only, no auto-capture pipeline).
+
+Status words returned by `lib/team-workspace.js` (`loadSkillArchive`, contract in `schema/team-skills.v0_1.json`):
+
+| status | meaning | collected | board |
+|---|---|---|---|
+| `ok` | at least one skill file | true | shows the count (e.g. "3") |
+| `dir-missing` | `skills/` absent (section missing, `missing: ["skills/"]`) | false | "not collected" gap node |
+| `empty` | directory exists but holds zero skills | false | "not collected" gap node (**not** a green "0 skills") |
+| `read-error` | directory read failed | false | "not collected" gap node |
+
+Empty-set semantics follow P1: `collected=false` is always rendered as "not collected" (BD2Gap machine-checkable node); `|| 0` fallbacks are forbidden. Criteria: `test/w14-skills-archive.test.js` (G-G9-a/b/c/d plus reverse R-G9).
+
 ## 2. Charter (role card) template (v0)
 
 ```markdown
