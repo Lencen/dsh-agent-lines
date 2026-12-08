@@ -1,20 +1,22 @@
 # dsh-agent-lines
 
-> **Agents: read [docs/AI-USAGE.md](docs/AI-USAGE.md) first** (five-step team setup; do not scan source).
-
 English | [中文](README.md)
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> Current release: v0.15.4 (2026-12-08; fallback v0.15.3) — 0.15.4 = hotfix for two defects in our own judges (delivery-gate summary line miscounted / registry probe budget too tight); 0.15.3 = release-state-adaptive criteria (both pre- and post-release states must be green, each with a reverse) + C22 README duplicate-section judge + overridable Chrome lock path (`DSH_EMPTY_STATE_CHROME_LOCK`) + an actionable `line_rebind` hint in `line_status`.needsRestart (additive `recoverable` flag); 0.15.2 = G12 urgent priority (default off) + P0 compatibility layer (team board usable again on DSH 0.2.2-rc.5); 0.15.1 = see a stuck turn / no waiting out a busy peer / no wasted heartbeats + 13 internal criteria fixes; see CHANGELOG.
-
-> **Known issue (0.15.1)**: DSH 0.2.2-rc.5 removed the agentTeams `tryMembership` / `listMembers` APIs, so the team board and metrics are unavailable there (`line_team_board` returns `available:false`; the snapshot stops updating). Fixed in 0.15.2 (P0, ledger D992); workaround: rebuild `team-board.json` from `team_task_list` results. Market L5 verification covers up to 0.14.2 (2026-11-25); 0.15.1 is pending re-verification.
+> Current: 0.15.4 (2026-12-08), rollback to 0.15.3 available.
+>
+> This release makes team collaboration more reliable: messages are no longer silently lost, stalls are visible, members no longer wait in vain, handoffs are simpler, and self-checks stay stable before and after a release. See [CHANGELOG](CHANGELOG.en.md).
 
 > Community plugin for DeepSeek Harness. Not an official DeepSeek product.
 
 > **100% Vibe Coding, maintenance phase.**
 >
 > Scope and stable surface: [usage boundaries](docs/en/USAGE-BOUNDARY.md). It owns long-lived roles/messages/handoffs and a read-only board; it does not own DAGs, cross-machine sync, or multiple teams.
+
+> New here? Start with the 5-minute guide: [docs/AI-USAGE.md](docs/AI-USAGE.md) (five-step team setup).
+
+> Still improving: one team cannot span several machines yet; the market demo page will get its verification record updated later.
 
 A session team for DSH Agents: organize multiple sessions into one team, coordinated by a lead session.
 

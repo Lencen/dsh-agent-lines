@@ -626,8 +626,10 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
   })()
   const expectVersion = pending ? prevReleased : pkgVersion
   const targets = [
-    ['README.md', /当前发布[：:]\s*v?(\d+\.\d+\.\d+)/],
-    ['README.en.md', /Current release[：:]\s*v?(\d+\.\d+\.\d+)/],
+    // 2026-12-08（用户 19:55 业务化改写）：README 开头改「当前版本：x.y.z」口径——C15 同时认「当前发布 / 当前版本」与「Current release / Current」，
+    // 语义不变（仍是「声明态当前版本」），只是措辞更业务化；两态判定逻辑（pending 期望上一版 / 已发布期望本版）不动。
+    ['README.md', /当前(?:发布|版本)[：:]\s*v?(\d+\.\d+\.\d+)/],
+    ['README.en.md', /Current(?: release)?[：:]\s*v?(\d+\.\d+\.\d+)/],
   ]
   const bad = []
   if (pending && expectVersion === null) bad.push('待发布期找不到上一个已发布版本（CHANGELOG 扫描失败）')
