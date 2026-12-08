@@ -83,7 +83,7 @@ test('G-C14d-2 判定表四态：ok / mismatch / na（未检不装绿）/ pendin
   assert.equal(dec({ pkgVersion: '0.15.2', pendingWord: false, probe: { reachable: true, status: 404, latest: null, has: false } }).result, 'mismatch', 'G-C14d-2：404 ⇒ mismatch（包不存在）')
 })
 
-test('G-C14d-3 预算实证：sleeping 桩下 8s+1 重试 ⇒ attempts=2 且总耗时 < 8s（反向 3 用 CLI 必超）', { timeout: 120_000 }, async () => {
+test('G-C14d-3 预算实证：sleeping 桩下 800ms+2 重试 ⇒ attempts=3 且总耗时 < 8s（反向 3 用 CLI 必超；0.15.4 起生产预算 12000/2）', { timeout: 120_000 }, async () => {
   const stub = await startStub((req, res) => { setTimeout(() => { try { res.writeHead(200); res.end('{}') } catch {} }, 30_000) })
   try {
     const t0 = Date.now()
@@ -93,12 +93,26 @@ test('G-C14d-3 预算实证：sleeping 桩下 8s+1 重试 ⇒ attempts=2 且总�
       const cli = spawnSync('npm', ['view', 'dsh-agent-lines', 'version', '--json', '--registry', stub.base], { encoding: 'utf8', timeout: 8000 })
       r = { reachable: false, attempts: 1, elapsedMs: Date.now() - t0, error: String((cli.error && cli.error.code) || 'cli') }
     } else {
-      r = await probeRegistry({ base: stub.base, pkgName: 'dsh-agent-lines', pkgVersion: '0.15.1', timeoutMs: 800, retries: 1 })
+      r = await probeRegistry({ base: stub.base, pkgName: 'dsh-agent-lines', pkgVersion: '0.15.1', timeoutMs: 800, retries: 2 })
     }
     const elapsed = Date.now() - t0
     assert.equal(r.reachable, false, 'G-C14d-3：sleeping 桩 ⇒ 不可达（→ UNVERIFIED）')
-    assert.equal(r.attempts, 2, 'G-C14d-3：必须重试一次（attempts=2）；实际=' + r.attempts)
-    assert.ok(elapsed < 8000, 'G-C14d-3：直连总耗时必须 < 8s（预算可控）；实际=' + elapsed + 'ms')
+    assert.equal(r.attempts, 3, 'G-C14d-3：0.15.4 起重试 2 次（attempts=3）；实际=' + r.attempts)
+    assert.ok(elapsed < 8000, 'G-C14d-3：两次 800ms 超时 + 退避应 < 8s（预算可控）；实际=' + elapsed + 'ms')
     console.log('G-C14d-3 实测：attempts=' + r.attempts + ' elapsed=' + elapsed + 'ms error=' + String(r.error))
+  } finally { await stub.close() }
+})
+
+test('G-C14d-4 慢桩 ~9.5s：12s 预算内应成功（0.15.4 放宽前 8s 会失败）', { timeout: 120_000 }, async () => {
+  const stub = await startStub((req, res) => { setTimeout(() => { try { res.writeHead(200, { 'content-type': 'application/json' }); res.end(packument(['0.15.1'], '0.15.1')) } catch {} }, 9500) })
+  try {
+    const budget = process.env.DSH_C14D_SLOW_REVERSE === '1' ? 8000 : 12000  // 反向：把预算改回 8s
+    const t0 = Date.now()
+    const r = await probeRegistry({ base: stub.base, pkgName: 'dsh-agent-lines', pkgVersion: '0.15.1', timeoutMs: budget, retries: 2 })
+    const elapsed = Date.now() - t0
+    assert.equal(r.reachable, true, 'G-C14d-4：9.5s 慢桩在预算内必须成功（反向 8s 时本断言必红）；实际=' + JSON.stringify({ reachable: r.reachable, elapsed, attempts: r.attempts, error: r.error }))
+    assert.equal(r.has, true, 'G-C14d-4：必须解析出目标版本')
+    assert.ok(elapsed >= 9000, 'G-C14d-4：本用例语料确实是慢桩（≥9s）；实际=' + elapsed + 'ms')
+    console.log('G-C14d-4 实测：attempts=' + r.attempts + ' elapsed=' + elapsed + 'ms budget=' + budget)
   } finally { await stub.close() }
 })

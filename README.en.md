@@ -197,6 +197,11 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ## What each version adds (business scenarios)
 
+### 0.15.4
+
+- **Delivery-gate summary-line fix**: the D section only counts item verdicts; `<KEY>: PASS (N checks)` summary lines no longer count (released state produced 29 vs 28 and a false NON_DETERMINISTIC).
+- **Registry probe robustness**: timeoutMs 12000 + 2 retries (300ms backoff), removing UNVERIFIED flapping across consecutive released-state docs runs.
+
 ### 0.15.3
 
 - **Release-state adaptive criteria**: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG state word; both trees - before and after a release - must stay green (each with a reverse), so a hardcoded single state no longer turns the gate red on a release.

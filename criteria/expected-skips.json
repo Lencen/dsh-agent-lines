@@ -20,6 +20,16 @@
       "check": "E5.2",
       "missing": "live503 注入",
       "reason": "E5.2 同 E5.1（注入态条件判据）"
+    },
+    {
+      "check": "C14d npm truth (registry 对账已发布声明)",
+      "missing": "待发布版本",
+      "reason": "待发布期豁免（0.15.4 重新登记）：发布翻词后自动失效；registry 见到该版本即转红"
+    },
+    {
+      "check": "C14b release claims match tag",
+      "missing": "待发布版本",
+      "reason": "待发布期豁免（0.15.4 重新登记）：发布翻词后自动失效；registry 见到该版本即转红"
     }
   ],
   "words": {

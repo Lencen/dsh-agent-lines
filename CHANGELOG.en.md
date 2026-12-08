@@ -4,6 +4,11 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
+## 0.15.4 (2026-12-08, pending release)
+
+- Delivery-gate D-section summary-line fix (post-release review 1): lib/rerun-consistency.mjs no longer counts an all-caps summary line such as `<KEY>: PASS (N checks)` as an item verdict; in the released state this produced 29 human-mode verdicts vs 28 JSON ones and a false NON_DETERMINISTIC (shipped in the package). Single-check gates with (… internal 0 …) stay as item verdicts.
+- Registry probe robustness (post-release review 2): timeoutMs 8000→12000 and retries 1→2 (300ms backoff) - measured single calls at 2.18/4.05/10.00s, and the old budget caused 6 PASS/4 UNVERIFIED flapping over 10 released-state docs runs.
+
 ## 0.15.3 (2026-12-08, released)
 
 - Release-state adaptive criteria: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG head release marker (both released and pending trees must be green, each with a reverse).
