@@ -27,13 +27,14 @@ function loadModule(rel, mutate) {
 
 test('G-RB-a line_wake 的 needsRestart 分支必须带 hint（指向 line_rebind oldSessionId 优先）与 recoverable', () => {
   const src = readFileSync(join(ROOT, 'lib', 'index.js'), 'utf8')
-  const block = src.slice(src.indexOf("action: 'needsRestart'") - 700, src.indexOf("action: 'needsRestart'") + 900)
-  assert.match(block, /hint/, 'G-RB-a：needsRestart 返回必须带 hint')
+  // 0.16.0 ②：action 已改名 needsRecovery（兼容位 deprecatedAction 仍含旧串）——分支定位改用新值
+  const block = src.slice(src.indexOf("action: 'needsRecovery'") - 900, src.indexOf("action: 'needsRecovery'") + 1100)
+  assert.match(block, /hint/, 'G-RB-a：needsRecovery 返回必须带 hint')
   assert.match(block, /line_rebind/, 'G-RB-a：hint 必须指向 line_rebind')
   assert.match(block, /oldSessionId/, 'G-RB-a：hint 必须提到 oldSessionId（上下文保留）')
-  assert.match(block, /recoverable/, 'G-RB-a：needsRestart 返回必须带 recoverable')
+  assert.match(block, /recoverable/, 'G-RB-a：needsRecovery 返回必须带 recoverable')
   const mutated = reverseMode === '1'
-    ? src.replace(/const hint = sessionLive === false/, 'const noHintAtAll = sessionLive === false')
+    ? src.replace(/const hint = HINTS\[reasonCode\]/, 'const noHintAtAll = HINTS[reasonCode]')
     : src
   const eff = { hintPresent: /const hint =/.test(mutated), rebindHint: /line_rebind/.test(mutated) }
   assert.equal(eff.hintPresent, true, 'G-RB-a：hint 必须存在于实现中（反向 1 删掉即红）；实际=' + JSON.stringify(eff))
