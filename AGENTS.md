@@ -77,7 +77,9 @@ Manager-only unless noted. "Delivered" = peer messages addressed to the calling 
 | `line_hibernate` | manager | `line`, `reason?` | Park an idle line: stop delivery, release the lease, keep Session/history; inbound delivery and outbound sends return `LINE_HIBERNATING` |
 | `line_wake` | manager | `line`, `reason?` | Wake a hibernating line: re-acquire the lease, resume delivery, same Session; retired lines cannot be woken |
 | `line_restart` | manager | `line`, `reason?` | Rebuild a line whose Session is gone or whose lease is not held: creates a NEW Session for the same label, re-acquires the lease, restarts delivery, carries queued messages over; already awake -> `action:"none"` (`already:true`); wake = same Session, restart = new Session, old Session kept |
-| `line_rebind` | manager | `line`, `sessionId`, `migrate?`, `force?` | Point label at another Session |
+
+> **`line_restart` 三个坑（0.15.3 小说反馈）**：① **新 Session 无上下文**——对团队而言等于换了个「小白」，旧 Session 的对话记忆不会跟过来（对用户要先说清）；② **不继承 workspace**——新 Session 没有 cwd 绑定，看板/工作区会显示「未分组」，需重新 `line_create` 时带的 `workspace`/`cwd` 或手动补；③ **必须补交接**——重启后先发一条交接消息（目标/当前进度/未完成项/关键文件路径），否则对方从零猜。**能绑回就不要重启**：旧 Session 还活着时优先 `line_rebind(line, oldSessionId)`（上下文保留）。
+| `line_rebind` | manager | `line`, `sessionId`（**可传该线的 oldSessionId**）, `migrate?`, `force?` | Point label at another Session. **典型用例：Session 断了但没销毁时，用 oldSessionId 绑回原 Session —— 上下文（turns/tokens/记忆）保留**；优先于 `line_restart`，见 PROTOCOL「needsRestart ≠ 只能 restart」 |
 | `line_rename` | manager | `line`, `title?` | Sidebar title |
 | `line_move_workspace` | manager | `line`, `workspace` | Attach only when Session cwd == workspace path |
 | `line_claim_manager` | any root | `confirm:"bind-manager"` | Binds this root Session as manager (needs `allowClaim`); old manager Session is tagged retired when possible |
