@@ -6,7 +6,7 @@
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前发布：v0.15.3（2026-12-08；回退位 v0.15.2）——0.15.3 = 判据发布态两态自适应（发布前后两态都必须绿，各配反向）+ C22 README 行段去重判据 + Chrome 锁路径可覆写（`DSH_EMPTY_STATE_CHROME_LOCK`）+ `line_status` 的 needsRestart 给出 `line_rebind` 提示（加法位 `recoverable`）；0.15.2 = G12 急缓插队（默认关闭 D1013）+ P0 兼容层（DSH 0.2.2-rc.5 后团队板可用）；0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG。
+> 当前发布：v0.15.4（2026-12-08；回退位 v0.15.3）——0.15.4 = 热修判据自身两处缺陷（交付闸汇总行误判 / registry 探测预算过紧）；0.15.3 = 判据发布态两态自适应（发布前后两态都必须绿，各配反向）+ C22 README 行段去重判据 + Chrome 锁路径可覆写（`DSH_EMPTY_STATE_CHROME_LOCK`）+ `line_status` 的 needsRestart 给出 `line_rebind` 提示（加法位 `recoverable`）；0.15.2 = G12 急缓插队（默认关闭 D1013）+ P0 兼容层（DSH 0.2.2-rc.5 后团队板可用）；0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG。
 
 > **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
 
@@ -751,7 +751,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.3`（2026-12-08；回退位 `0.15.2`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.15.4`（2026-12-08；回退位 `0.15.3`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 
