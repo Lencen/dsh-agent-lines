@@ -1225,6 +1225,18 @@
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
           "how": "DSH_API_STATUS_REVERSE=3 node --test test/w22-api-status.test.js",
           "expect": "仅 J-API-a 红"
+        },
+        {
+          "case": "pending/lastActivityAt/lease/counts 恒空 -> 实测 J-API-c 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=5 node --test test/w22-api-status.test.js",
+          "expect": "对应 J-API-c / J-API-e 红"
+        },
+        {
+          "case": "去掉 2s 超时 -> 实测 J-API-e 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_TIMEOUT_REVERSE=1 node --test --test-name-pattern='J-API-e 2s' test/w22-api-status.test.js",
+          "expect": "对应 J-API-c / J-API-e 红"
         }
       ]
     }

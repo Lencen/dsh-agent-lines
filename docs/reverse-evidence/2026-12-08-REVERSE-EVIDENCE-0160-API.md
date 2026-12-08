@@ -33,3 +33,13 @@ J-API-d 实测：{"newFiles":[],"mtimeSame":true,"rows":1}（请求前后 DB mti
 - 正向实测：DB 不存在 ⇒ `503 {"available":false,"error":"lines.db not found"}`，且响应体**无 lines 字段**（不编造空快照冒充成功）。
 - 反向 4（`DSH_API_STATUS_REVERSE=4` 故障态编造 200 空快照）⇒ 红原文：`J-API-e：DB 不存在必须 503（不许 200）；实际=200 body={"schemaVersion":1,"readOnly":true,…}`。
 - 口径：故障态要么明确 503 + error，要么明确 available:false；不许用「200 + 空数组」把「读不到」伪装成「就是空」。
+
+## B/C/E 补强（Lead 22:24 裁决）
+
+| 项 | 正向实测 | 反向（红原文） |
+|---|---|---|
+| B lines[] pending/lease/counts 给真值 | J-API-c 实测 pending=2、lease={instanceId:inst,expiresAt:…}、counts 含 queued≥2 | `DSH_API_STATUS_REVERSE=5`（pending 恒 0）⇒ `J-API-c：pending 必须是该线 queued+claimed 真值（反向 5 恒 0 即红）；实际=0` |
+| C 非 GET 405 body 按契约 | J-API-a post=405 | （随 J-API-a） |
+| E 2s 超时 503 | 注入 2500ms 延迟 ⇒ J-API-e 实测 `{"error":"timeout"}` | `DSH_API_STATUS_TIMEOUT_REVERSE=1`（去掉超时）⇒ `J-API-e：计算超 2s 必须 503；实际=200 body={"schemaVersion":1,…}` |
+
+口径：延迟注入点必须在 work 内部（若在 race 之前 await，work 早已完成 ⇒ 永远拿到快照，测不到超时）——本次施工踩过并修正。

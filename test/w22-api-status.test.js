@@ -33,6 +33,12 @@ function seedDb(dir) {
   store.acquire({ agentId: 'ag', line: 'writer', sessionId: 'sess-a', instanceId: 'inst', ttlMs: 600_000 })
   store.rebind({ agentId: 'ag', line: 'writer', sessionId: 'sess-b', migrate: 'none', now: 1000 })
   store.rebind({ agentId: 'ag', line: 'writer', sessionId: 'sess-c', migrate: 'none', now: 2000 })
+  store.acquire({ agentId: 'ag', line: 'writer', sessionId: 'sess-c', instanceId: 'inst', ttlMs: 600_000 })  // 重新持租约（rebind 会清租约），供 J-API-c 比对 lease
+  // 0.16.0 B：造 pending=2（两条 queued），供 J-API-c 比对
+  store.acquire({ agentId: 'ag', line: 'manager', sessionId: 'sess-manager', instanceId: 'inst', ttlMs: 600_000 })
+  for (const t of [1, 2]) {
+    store.send({ agentId: 'ag', fromLine: 'manager', to: 'writer', text: 'e2e-' + t, noReply: true })
+  }
   store.close()
   return dbPath
 }
@@ -116,7 +122,14 @@ test('J-API-c DB 面与 line_status 同值（lifecycle/generation/sessionId/prev
       assert.equal(row.sessionId, dbRow.session_id, 'J-API-c：sessionId 必须与 DB 真值一致')
       assert.deepEqual(row.previousSessionIds, store.previousSessionIds({ agentId: 'ag', line: 'writer', limit: 5 }), 'J-API-c：previousSessionIds 必须与 store 链一致')
     } finally { store.close() }
-    console.log('J-API-c 实测：' + JSON.stringify({ lifecycle: row.lifecycle, generation: row.generation, sessionId: row.sessionId, prev: row.previousSessionIds }))
+    assert.equal(row.pending, 2, 'J-API-c：pending 必须是该线 queued+claimed 真值（反向 5 恒 0 即红）；实际=' + JSON.stringify(row.pending))
+    assert.equal(Number.isInteger(row.lastActivityAt), true, 'J-API-c：lastActivityAt 必须是整数时间戳；实际=' + JSON.stringify(row.lastActivityAt))
+    assert.equal(row.lease.instanceId, 'inst', 'J-API-c：lease.instanceId 必须与 DB 一致；实际=' + JSON.stringify(row.lease))
+    assert.equal(Number.isFinite(row.lease.expiresAt), true, 'J-API-c：lease.expiresAt 必须存在')
+    const dbPending = (() => { const x = new LineStore(dbPath); try { return x.messageCounts({ agentId: 'ag', line: 'writer' }) } finally { x.close() } })()
+    assert.equal(row.pending, dbPending.queued + dbPending.claimed, 'J-API-c：pending 必须= store.messageCounts 的 queued+claimed')
+    assert.equal(snap.counts.queued >= 2, true, 'J-API-c：counts 必须给全量真值（queued 至少 2）；实际=' + JSON.stringify(snap.counts))
+    console.log('J-API-c 实测：' + JSON.stringify({ lifecycle: row.lifecycle, generation: row.generation, sessionId: row.sessionId, prev: row.previousSessionIds, pending: row.pending, lease: row.lease, counts: snap.counts }))
   } finally { server.close() }
 })
 
@@ -143,7 +156,7 @@ test('J-API-d 只读实证：DB mtime+行数不变，请求期间不产生任何
   } finally { server.close() }
 })
 
-test('J-API-e J-S3 故障态不猜：DB 不存在 ⇒ 503 available:false（不得 200 编数据）', { timeout: 300_000 }, async () => {
+test('J-API-f J-S3 故障态不猜：DB 不存在 ⇒ 503 available:false（不得 200 编数据）', { timeout: 300_000 }, async () => {
   const dir = tmpDir()
   const { server, url } = await startBoardServer({ dir, dbPath: join(dir, 'missing.db'), port: 0 })
   const port = Number(new URL(url).port)
@@ -156,4 +169,15 @@ test('J-API-e J-S3 故障态不猜：DB 不存在 ⇒ 503 available:false（不�
     assert.equal(body.lines, undefined, 'J-API-e：故障态不得返回 lines 假数据')
     console.log('J-API-e 实测：' + JSON.stringify(body))
   } finally { server.close() }
+})
+
+test('J-API-e 2s 超时：注入延迟 ⇒ 503 {error:timeout}（反向：去掉超时 ⇒ 红）', { timeout: 300_000 }, async () => {
+  process.env.DSH_API_STATUS_DELAY_MS = '2500'
+  const { server, port } = await boot()
+  try {
+    const r = await httpReq(port, '/api/status')
+    assert.equal(r.status, 503, 'J-API-e：计算超 2s 必须 503；实际=' + r.status + ' body=' + r.body.slice(0, 120))
+    assert.equal(JSON.parse(r.body).error, 'timeout', 'J-API-e：body 必须 error:timeout；实际=' + r.body.slice(0, 120))
+    console.log('J-API-e 实测：' + r.body.slice(0, 80))
+  } finally { delete process.env.DSH_API_STATUS_DELAY_MS; server.close() }
 })
