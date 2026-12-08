@@ -41,12 +41,14 @@ test('G-RB-a line_wake 的 needsRestart 分支必须带 hint（指向 line_rebin
 
 test('G-RB-b line_status 每行必须带 recoverable:boolean（加法位，旧字段不动）', () => {
   const src = readFileSync(join(ROOT, 'lib', 'tools.js'), 'utf8')
+  // 0.16.0 ④a：recoverable 实现形态由 IIFE 改为 `recoverable: persisted,`（统一 sessionExists）——断言随实现演进，不写死旧形态。
   const mutated = reverseMode === '2'
-    ? src.replace(/recoverable: \(\(\) => \{/, 'recoverable: (() => { return false; void (() => {')
+    ? src.replace(/recoverable: persisted,/, 'recoverable: false,  // 反向 2：恒 false')
     : src
-  assert.match(src, /recoverable: \(\(\) => \{/, 'G-RB-b：line_status 行必须有 recoverable 计算块')
-  assert.match(src, /live: ctx\.agents\.get\(line\.session_id\) !== undefined,/, 'G-RB-b：旧字段 live 必须保留（只加不改）')
-  const effective = /return false; void \(\(\) => \{/.test(mutated) ? false : true
+  assert.match(src, /recoverable: persisted,/, 'G-RB-b：line_status 行必须有 recoverable（= sessionExists）')
+  // 0.16.0 ④a：live 改成先算 const live 再简写进对象——两种形态都认（旧字段必须保留）
+  assert.ok(/live: ctx\.agents\.get\(line\.session_id\) !== undefined,/.test(src) || (src.includes('const live = ctx.agents.get(line.session_id) !== undefined') && /^\s+live,$/m.test(src)), 'G-RB-b：旧字段 live 必须保留（只加不改）')
+  const effective = /recoverable: false,/.test(mutated) ? false : true
   assert.equal(effective, true, 'G-RB-b：recoverable 不得恒 false（反向 2 即此形态）；实际=' + effective)
 })
 
