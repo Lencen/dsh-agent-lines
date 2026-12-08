@@ -27,3 +27,9 @@ J-API-d 实测：{"newFiles":[],"mtimeSame":true,"rows":1}（请求前后 DB mti
 2. 只读实证（A2）：请求前后拍「目录文件清单 + mtime/size」；唯一允许变化的是 SQLite WAL 共享内存件 `lines.db-shm/-wal`（只读打开 WAL 库必然生成、不含业务数据），其余新文件一律红；`lines.db` 自身 mtime/size/行数必须不变。
 3. DB 面（lifecycle/generation/sessionId/previousSessionIds）与 store 真值逐字段一致（J-API-c）。
 4. 非 GET 的 405 沿用既有全局守卫（body `{error:'read-only'}`，与契约 §5.1 的 `method-not-allowed` 措辞不同但语义一致，已在 PROTOCOL 记录）。
+
+## J-S3 补强（契约 §5.1 故障态不猜）
+
+- 正向实测：DB 不存在 ⇒ `503 {"available":false,"error":"lines.db not found"}`，且响应体**无 lines 字段**（不编造空快照冒充成功）。
+- 反向 4（`DSH_API_STATUS_REVERSE=4` 故障态编造 200 空快照）⇒ 红原文：`J-API-e：DB 不存在必须 503（不许 200）；实际=200 body={"schemaVersion":1,"readOnly":true,…}`。
+- 口径：故障态要么明确 503 + error，要么明确 available:false；不许用「200 + 空数组」把「读不到」伪装成「就是空」。

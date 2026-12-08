@@ -142,3 +142,18 @@ test('J-API-d 只读实证：DB mtime+行数不变，请求期间不产生任何
     console.log('J-API-d 实测：' + JSON.stringify({ newFiles, mtimeSame: dbAfter.mtime === dbBefore.mtime, rows: afterRows }))
   } finally { server.close() }
 })
+
+test('J-API-e J-S3 故障态不猜：DB 不存在 ⇒ 503 available:false（不得 200 编数据）', { timeout: 300_000 }, async () => {
+  const dir = tmpDir()
+  const { server, url } = await startBoardServer({ dir, dbPath: join(dir, 'missing.db'), port: 0 })
+  const port = Number(new URL(url).port)
+  try {
+    const r = await httpReq(port, '/api/status')
+    assert.equal(r.status, 503, 'J-API-e：DB 不存在必须 503（不许 200）；实际=' + r.status + ' body=' + r.body.slice(0, 120))
+    const body = JSON.parse(r.body)
+    assert.equal(body.available, false, 'J-API-e：必须 available:false；实际=' + JSON.stringify(body))
+    assert.ok(body.error, 'J-API-e：必须带 error 说明')
+    assert.equal(body.lines, undefined, 'J-API-e：故障态不得返回 lines 假数据')
+    console.log('J-API-e 实测：' + JSON.stringify(body))
+  } finally { server.close() }
+})
