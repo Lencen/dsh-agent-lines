@@ -760,3 +760,36 @@ test('P6-2 状态词写错（只翻 CHANGELOG 不改 README）⇒ C15 必红（�
   assert.equal(c15?.pass, false, 'P6-2：状态词翻已发布而 README 仍写上一版 ⇒ C15 必红；实际=' + JSON.stringify(c15))
   console.log('P6-2 红原文: ' + String(c15?.detail))
 })
+
+// ============================================================================
+// P7（0.15.3 C22）：README 行/段去重判据的反向——insert 重复必红；删白名单项若真重复必红。
+// ============================================================================
+
+test('R-C22-a 人为插入一行重复 blockquote ⇒ C22 必红且点名行号', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-r-c22a-')
+  copyTree(dir)
+  const p = join(dir, 'README.md')
+  const lines = readFileSync(p, 'utf8').split(String.fromCharCode(10))
+  const dup = lines.find((l) => /^>\s*\S/.test(l.trim()) && !/\.\d+\.\d+/.test(l))
+  assert.ok(dup, 'R-C22-a：必须能找到一行可复制的 blockquote 作为语料')
+  writeFileSync(p, lines.join(String.fromCharCode(10)) + String.fromCharCode(10) + dup + String.fromCharCode(10))
+  const result = gate(dir)
+  const c22 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C22'))
+  assert.equal(c22?.pass, false, 'R-C22-a：重复 blockquote ⇒ C22 必红；实际=' + JSON.stringify(c22))
+  assert.match(String(c22?.detail ?? ''), /README\.md:\d+,\d+ 重复 2 次/, 'R-C22-a：必须点名行号与次数；实际=' + JSON.stringify(c22?.detail))
+  console.log('R-C22-a 红原文: ' + String(c22?.detail))
+})
+
+test('R-C22-b 删白名单项 ⇒ 该行若真的重复则 C22 必红（白名单不是通配）', { timeout: 600_000 }, () => {
+  const dir = localTmp('agent-lines-r-c22b-')
+  copyTree(dir)
+  const wl = join(dir, 'criteria', 'readme-dup-allow.json')
+  const doc = JSON.parse(readFileSync(wl, 'utf8'))
+  assert.ok(Array.isArray(doc.allow) && doc.allow.length > 0, 'R-C22-b 前提：白名单必须有条目（空表则本反向无从证明）')
+  writeFileSync(wl, JSON.stringify({ ...doc, allow: [] }, null, 2))
+  const result = gate(dir)
+  const c22 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C22'))
+  assert.equal(c22?.pass, false, 'R-C22-b：清空白名单后真实重复必须红；实际=' + JSON.stringify(c22))
+  assert.match(String(c22?.detail ?? ''), /重复 \d+ 次/, 'R-C22-b：必须报重复次数；实际=' + JSON.stringify(c22?.detail))
+  console.log('R-C22-b 红原文: ' + String(c22?.detail))
+})
