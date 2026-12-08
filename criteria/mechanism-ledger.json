@@ -1022,6 +1022,12 @@
           "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
           "how": "DSH_STATUS_FIELDS_REVERSE=3 node --test test/w19-status-fields.test.js",
           "expect": "J-ST-a-2 红"
+        },
+        {
+          "case": "端到端反向：只取最后一次 rebind / cwd 回填调用方路径 -> 实测 J-ST-a-3 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=2|3 node --test test/w19-status-fields.test.js",
+          "expect": "J-ST-a-3 红（实际 [\"sess-c\"] / 调用方路径）"
         }
       ]
     },

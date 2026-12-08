@@ -33,3 +33,12 @@
 
 - 实现：`lib/store.js`（previousSessionIds）、`lib/tools.js`（line_status 行）、`lib/index.js`（line_wake recoverable）
 - 台账：`criteria/mechanism-ledger.json` → `m-status-fields`
+
+## 端到端补强（QA 20:42 建议：J-ST-a-3）
+
+- 语料：mock `persistence.stat` 返回 `header.cwd=/home/e2e/novel`、mock `workspaceRegistry.resolveByPath` 返回 `ws-e2e-novel`，真 store 造三次 rebind 链 sess-a→b→c→d，**真调 `line_status`** 取返回行。
+- 正向实测：`{"cwd":"/home/e2e/novel","workspaceId":"ws-e2e-novel","previousSessionIds":["sess-c","sess-b","sess-a"],"recoverable":true}`（与期望逐字段一致）。
+- 反向 2（只取最后一次）实测红：`J-ST-a-3：previousSessionIds 必须为三次 rebind 链（最近优先）；反向 2 只取最后一次即红；实际=["sess-c"]`。
+- 反向 3（cwd 回填调用方路径）实测红：`J-ST-a-3：cwd 必须来自持久化 header；反向 3 回填调用方路径即红；实际="/media/xiaoqi/数据/tmp-work/p8-vendor"`。
+- 运行时反向开关：`DSH_STATUS_FIELDS_RUNTIME_REVERSE=2|3`（产品代码内，默认关闭；源码面反向仍用 `DSH_STATUS_FIELDS_REVERSE=1|2|3`）。
+- 意义：源码文本断言只能防「源码被改」，端到端断言防「源码在、运行时没接上」——两条并存（J-ST-a-2 / J-ST-a-3）。
