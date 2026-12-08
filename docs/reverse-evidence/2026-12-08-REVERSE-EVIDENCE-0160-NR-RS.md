@@ -27,3 +27,12 @@ J-RS-b 实测：{"unbound":"session-missing","gone":"session-missing","oop":"ses
 2. 判定优先级 unbound > gone > out-of-process > lease-missing：空 `session_id` 必须先判 unbound（否则会当 gone 逼出重建）。
 3. `lease-missing` 的 hint 明确「不要抢租约（会 `LINE_LEASE_HELD`）」——0.15.3 的 hint 在这一档也劝 rebind，是错的（J-NR-c 钉住）。
 4. 兼容位只留一版（`deprecatedAction` / `legacyReasonCode`），0.17.0 删；CHANGELOG 中英各写 BREAKING 段。
+
+## 端到端补强（QA 21:06：真跑工具拿返回体，不 mock 返回体）
+
+- 语料：真 harness（真 store + 真工具 `line_wake`），只 mock `persistence.stat`（构造 on-disk / gone 态）。
+- J-NR-e2e 正向实测：`{"action":"needsRecovery","needsRecovery":true,"deprecatedAction":"needsRestart","reasonCode":"lease-missing","legacy":"lease-not-held"}`；醒着分支（manager）实测 `action:'none'` 且 `needsRecovery`/`deprecatedAction` 均为 undefined。
+- J-RS-e2e 正向实测：`{"unbound":["session-unbound","session-missing"],"gone":["session-gone","session-missing"],"oop":["session-out-of-process","session-missing"],"lease":["lease-missing","lease-not-held"]}`；hint 分叉：lease 不含 line_rebind 且含 LINE_LEASE_HELD，out-of-process 含 line_rebind。
+- 反向 1（`DSH_RECOVERY_COMPAT_REVERSE=1` 删兼容位）⇒ 红原文：`J-NR-e2e：needsRecovery 必须 true（反向 1 删兼容位即红）`。
+- 反向 2（`=2` lease hint 改劝 rebind）⇒ 红原文：`J-RS-e2e：lease-missing 的 hint 不得劝 rebind（反向 2 即红）；实际="Session 可用但本实例没有有效租约：先 line_rebind(line, oldSessionId) 绑回再试"`。
+- 口径：这两条与 ④a 的 J-ST-a-3 一起构成「端到端三件套」——源码面断言防「源码被改」，端到端防「源码在、运行时没接上」。

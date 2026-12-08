@@ -224,8 +224,9 @@ test('P3-A retire：already 与 action 分离（首次 retired / 重复 none）'
 const MUTATION = {
   name: '把 needsRestart 分支改回旧行为 already:true',
   // 0.15.3：needsRestart 返回新增 recoverable/hint（加法位）——变异锚同步到新形态，不写死旧串
-  from: "      return { line: label, lifecycle: row.lifecycle, action: 'needsRecovery', needsRecovery: true, deprecatedAction: 'needsRestart', reasonCode, legacyReasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }",
-  to: '      return { line: label, lifecycle: row.lifecycle, already: true, sessionId: row.session_id }',
+  // 0.16.0 ③ 起返回体改为 out 对象拼装（含端到端反向开关）——变异锚改为「needsRecovery 分支首行」
+  from: "      const out = { line: label, lifecycle: row.lifecycle, action: 'needsRecovery', reasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }",
+  to: '      return { line: label, lifecycle: row.lifecycle, already: true, sessionId: row.session_id }  // 旧行为',
 }
 
 test('反向：needsRestart 改回 already:true -> 首例必红', { skip: process.env.DSH_WAKE_REVERSE === '1' }, () => {

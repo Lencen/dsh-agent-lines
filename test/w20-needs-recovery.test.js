@@ -73,9 +73,9 @@ const call = (h, name, args) => h.tools.invoke(name, args, { agent: h.agentFor('
 
 function mutateIndex(src) {
   if (reverseMode === '1') {
-    const anchor = "      return { line: label, lifecycle: row.lifecycle, action: 'needsRecovery', needsRecovery: true, deprecatedAction: 'needsRestart',"
+    const anchor = "      const out = { line: label, lifecycle: row.lifecycle, action: 'needsRecovery', reasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }"
     assert.equal(src.split(anchor).length - 1, 1, 'R-NR-1 反向锚必须唯一命中')
-    return src.replace(anchor, "      return { line: label, lifecycle: row.lifecycle, action: 'needsRecovery',")
+    return src.replace(anchor, "      const out = { line: label, lifecycle: row.lifecycle, action: 'needsRecovery',")
   }
   if (reverseMode === '2') {
     const anchor = "        return { line: label, lifecycle: row.lifecycle, action: 'none', status: 'online', already: true, sessionId: row.session_id }"
@@ -84,7 +84,7 @@ function mutateIndex(src) {
   }
   if (reverseMode === '5') {
     // Lead 指定反向：回退 action 名为 needsRestart
-    const a5 = "action: 'needsRecovery', needsRecovery: true, deprecatedAction: 'needsRestart'"
+    const a5 = "action: 'needsRecovery', reasonCode, restartable: true"
     assert.equal(src.split(a5).length - 1, 1, 'R-NR-5 反向锚必须唯一命中')
     return src.replace(a5, "action: 'needsRestart', needsRecovery: true, deprecatedAction: 'needsRestart'")
   }
@@ -99,8 +99,8 @@ function mutateIndex(src) {
 test('J-NR-a 源码面：needsRecovery 分支必带 action/needsRecovery/deprecatedAction/legacyReasonCode', () => {
   const src = mutateIndex(readFileSync(join(ROOT, 'lib', 'index.js'), 'utf8'))
   assert.match(src, /action: 'needsRecovery'/, 'J-NR-a：action 必须是 needsRecovery')
-  assert.match(src, /needsRecovery: true/, 'J-NR-a：必须带 needsRecovery:true；反向 1 删掉即红')
-  assert.match(src, /deprecatedAction: 'needsRestart'/, 'J-NR-a：必须带兼容位 deprecatedAction:\'needsRestart\'')
+  assert.ok(/needsRecovery: true|needsRecovery = true/.test(src), 'J-NR-a：必须带 needsRecovery:true；反向 1 删掉即红')
+  assert.ok(/deprecatedAction: 'needsRestart'|deprecatedAction = 'needsRestart'/.test(src), 'J-NR-a：必须带兼容位 deprecatedAction:needsRestart')
   assert.match(src, /legacyReasonCode/, 'J-NR-a：必须带 legacyReasonCode')
 })
 
@@ -162,5 +162,47 @@ test('J-RS-c 优先级：unbound 压过 gone（空 session_id 不得判成 gone�
     const unbound = await call(h, 'line_wake', { line: 'unbound', reason: 'w20' })
     assert.equal(unbound.reasonCode, 'session-unbound', 'J-RS-c：空 session_id 必须判 unbound（不是 gone）；实际=' + JSON.stringify(unbound.reasonCode))
     assert.equal(unbound.legacyReasonCode, 'session-missing', 'J-RS-c：unbound 的旧码仍是 session-missing')
+  } finally { await h.close() }
+})
+
+// ---- 端到端（真 store + 真工具，不 mock 返回体）：J-NR-e2e / J-RS-e2e ----
+test('J-NR-e2e 真调 line_wake：未醒分支必须 needsRecovery+compat+四码之一；醒着分支不得带兼容位', { timeout: 300_000 }, async () => {
+  const stub = { stat: async (id) => (String(id) === 'sess-on-disk' ? { header: { cwd: '/tmp/w20' } } : undefined) }
+  const h = await boot({ sessionPersistence: stub })
+  try {
+    const awake = await call(h, 'line_wake', { line: 'borrowed', reason: 'e2e' })
+    assert.equal(awake.action, 'needsRecovery', 'J-NR-e2e：未醒分支 action 必须 needsRecovery；实际=' + JSON.stringify(awake))
+    assert.equal(awake.needsRecovery, true, 'J-NR-e2e：needsRecovery 必须 true（反向 1 删兼容位即红）')
+    assert.equal(awake.deprecatedAction, 'needsRestart', 'J-NR-e2e：兼容位必须是 needsRestart')
+    assert.ok(['session-unbound', 'session-gone', 'session-out-of-process', 'lease-missing'].includes(awake.reasonCode), 'J-NR-e2e：reasonCode 必须在四码内；实际=' + JSON.stringify(awake.reasonCode))
+    assert.ok(awake.legacyReasonCode, 'J-NR-e2e：必须带 legacyReasonCode')
+    const online = await h.tools.invoke('line_wake', { line: 'manager', reason: 'e2e' }, { agent: h.agentFor('sess-manager') })
+    assert.equal(online.action, 'none', 'J-NR-e2e：醒着分支应 none；实际=' + JSON.stringify(online))
+    assert.equal(online.needsRecovery, undefined, 'J-NR-e2e：已恢复分支不得带 needsRecovery')
+    assert.equal(online.deprecatedAction, undefined, 'J-NR-e2e：已恢复分支不得带 deprecatedAction')
+    console.log('J-NR-e2e 实测：' + JSON.stringify({ action: awake.action, needsRecovery: awake.needsRecovery, deprecatedAction: awake.deprecatedAction, reasonCode: awake.reasonCode, legacy: awake.legacyReasonCode }))
+  } finally { await h.close() }
+})
+
+test('J-RS-e2e 真调 line_wake 四态：reasonCode + legacy 映射 + hint 分叉（lease 不劝 rebind）', { timeout: 300_000 }, async () => {
+  const stub = { stat: async (id) => (String(id) === 'sess-on-disk' ? { header: { cwd: '/tmp/w20' } } : undefined) }
+  const h = await boot({ sessionPersistence: stub })
+  try {
+    const unbound = await call(h, 'line_wake', { line: 'unbound', reason: 'e2e' })
+    const gone = await call(h, 'line_wake', { line: 'gone', reason: 'e2e' })
+    const oop = await call(h, 'line_wake', { line: 'ondisk', reason: 'e2e' })
+    const lease = await call(h, 'line_wake', { line: 'borrowed', reason: 'e2e' })
+    assert.equal(unbound.reasonCode, 'session-unbound')
+    assert.equal(gone.reasonCode, 'session-gone')
+    assert.equal(oop.reasonCode, 'session-out-of-process')
+    assert.equal(lease.reasonCode, 'lease-missing')
+    assert.equal(unbound.legacyReasonCode, 'session-missing')
+    assert.equal(gone.legacyReasonCode, 'session-missing')
+    assert.equal(oop.legacyReasonCode, 'session-missing')
+    assert.equal(lease.legacyReasonCode, 'lease-not-held')
+    assert.equal(/line_rebind/.test(String(lease.hint)), false, 'J-RS-e2e：lease-missing 的 hint 不得劝 rebind（反向 2 即红）；实际=' + JSON.stringify(lease.hint))
+    assert.equal(/LINE_LEASE_HELD/.test(String(lease.hint)), true, 'J-RS-e2e：lease-missing 的 hint 必须提 LINE_LEASE_HELD')
+    assert.equal(/line_rebind/.test(String(oop.hint)), true, 'J-RS-e2e：out-of-process 的 hint 必须劝 rebind')
+    console.log('J-RS-e2e 实测：' + JSON.stringify({ unbound: [unbound.reasonCode, unbound.legacyReasonCode], gone: [gone.reasonCode, gone.legacyReasonCode], oop: [oop.reasonCode, oop.legacyReasonCode], lease: [lease.reasonCode, lease.legacyReasonCode] }))
   } finally { await h.close() }
 })
