@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 1 | `recoverable: persisted` → `recoverable: false` | J-ST-b | `J-ST-b：line_status.recoverable 必须= persisted(=sessionExists)；反向 1 恒 false 即红` |
 | 2 | `previousSessionIds` → 只取最后一次 rebind（退回 oldSessionId） | J-ST-a-2 | `J-ST-a：previousSessionIds 必须来自 store 链查询（≤5）` |
-| 3 | `cwd` 改为回填调用方路径（不读持久化 header） | J-ST-a-2 | `J-ST-a：cwd 必须读持久化 header；反向 3 回填调用方路径即红` |
+| 3 | `cwd` 改为回填调用方路径（不读持久化 header） | 红集 [`J-ST-a-2`] | `J-ST-a：cwd 必须读持久化 header（反向 3 回填调用方路径即红）` |
 
 ## 实测输出（2026-12-08 19:31 施工机）
 
@@ -42,3 +42,9 @@
 - 反向 3（cwd 回填调用方路径）实测红：`J-ST-a-3：cwd 必须来自持久化 header；反向 3 回填调用方路径即红；实际="/media/xiaoqi/数据/tmp-work/p8-vendor"`。
 - 运行时反向开关：`DSH_STATUS_FIELDS_RUNTIME_REVERSE=2|3`（产品代码内，默认关闭；源码面反向仍用 `DSH_STATUS_FIELDS_REVERSE=1|2|3`）。
 - 意义：源码文本断言只能防「源码被改」，端到端断言防「源码在、运行时没接上」——两条并存（J-ST-a-2 / J-ST-a-3）。
+
+## P1/P2 修复（Lead 02:03 预核）
+
+- **P1（锚漂移）**：R-ST-3 源码锚原写 `? ((await persistence.stat(...))?.header?.cwd ?? null)`（源码早已变 `: ((await …))`），0 命中 ⇒ 红在「锚必须唯一命中」而非登记判据。已改锚为 `: ((await persistence.stat(line.session_id))?.header?.cwd ?? null)`（实测 1 命中），反向 3 现红在 **J-ST-a-2**。
+- **P2（红集多于登记）**：新增 `criteria/reverse-red-sets.json`（21 个模式）+ `test/w23-reverse-red-sets.test.js`（J-RED-a）：逐模式真跑子进程，**实测红集必须与登记完全相等**（多红=漏登记，少红=判据退化，均 fail）。
+- w19 三模式实测红集：=1 [`J-ST-b`]；=2 [`J-ST-a-2`]；=3 [`J-ST-a-2`]。
