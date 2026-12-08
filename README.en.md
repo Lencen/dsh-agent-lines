@@ -6,7 +6,7 @@ GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
 > Current: 0.15.4 (2026-12-08), rollback to 0.15.3 available.
 >
-> This release makes team collaboration more reliable: messages are no longer silently lost, stalls are visible, members no longer wait in vain, handoffs are simpler, and self-checks stay stable before and after a release. See [CHANGELOG](CHANGELOG.en.md).
+> This release makes team collaboration more reliable: messages are no longer silently lost, stalls are visible, members no longer wait in vain, handoffs are simpler, and release checks run steadily before and after a release. See [CHANGELOG](CHANGELOG.en.md).
 
 > Community plugin for DeepSeek Harness. Not an official DeepSeek product.
 
