@@ -980,6 +980,50 @@
           "expect": "仅 G-RB-b 红"
         }
       ]
+    },
+    {
+      "id": "m-status-fields",
+      "name": "line_status 字段地基与 recoverable 统一（0.16.0 ④a）",
+      "contract": "line_status 每行给 cwd/workspaceId/previousSessionIds（去重、最近优先、≤5）；recoverable 与 line_wake 同名同义，都等于 sessionExists（进程内 live 或持久层可解析）",
+      "criteria": [
+        "test/w19-status-fields.test.js"
+      ],
+      "observability": [
+        "previousSessionIds",
+        "recoverable",
+        "workspaceId"
+      ],
+      "boundaries": [
+        "无持久化能力",
+        "cwd 取不到",
+        "workspace 未命中",
+        "多次 rebind"
+      ],
+      "fallback": "cwd/workspaceId 取不到给 null（不回填调用方路径）；recoverable 只在确实不可解析时 false",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "recoverable 恒 false -> 实测 J-ST-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_REVERSE=1 node --test test/w19-status-fields.test.js",
+          "expect": "仅 J-ST-b 红"
+        },
+        {
+          "case": "previousSessionIds 只取最后一次 -> 实测 J-ST-a-2 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_REVERSE=2 node --test test/w19-status-fields.test.js",
+          "expect": "J-ST-a-2 红"
+        },
+        {
+          "case": "cwd 回填调用方路径 -> 实测 J-ST-a-2 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_REVERSE=3 node --test test/w19-status-fields.test.js",
+          "expect": "J-ST-a-2 红"
+        }
+      ]
     }
   ]
 }

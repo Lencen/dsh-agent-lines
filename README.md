@@ -198,6 +198,10 @@ L1 管理线会话（用户只说目标）
 
 ## 版本能力与业务场景
 
+### 0.16.0
+
+- **破坏性 minor（进行中）**：line_status 地基（cwd / workspaceId / previousSessionIds / recoverable 统一 sessionExists）；后续 item 按契约推进。
+
 ### 0.15.4
 
 - **交付闸汇总行修复**：D 段只认逐项判定，不再把「<全大写键>: PASS (N checks)」当判定（发布后复核实测：已发布态人读 29 vs --json 28 误报）。

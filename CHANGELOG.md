@@ -4,6 +4,12 @@
 
 > 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。
 
+## 0.16.0 (2026-12-08，待发布)
+
+- **破坏性 minor**（契约见 plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md）：
+  - ④a line_status 地基：每行新增 cwd / workspaceId / previousSessionIds（去重、最近优先、≤5）；recoverable 统一为 sessionExists（进程内或持久层可解析）。
+  - **行为变更（修缺陷）**：line_status.recoverable 旧义「live ∨ 有 rebind 历史」→ 新义「sessionExists」——盘上 Session 明明可绑回却报不可恢复，属缺陷本体，非静默改义。
+
 ## 0.15.4 (2026-12-08，已发布)
 
 - 交付闸 D 段汇总行误判修复（发布后复核 ①）：lib/rerun-consistency.mjs 不再把「<全大写键>: PASS (N checks)」这类**汇总行**收成逐项判定；此前已发布态人读 29 条 vs --json 28 条 ⇒ 误报 NON_DETERMINISTIC（随包发布，任何「汇总行恰为 PASS」的被验物都会中招）。单检查门禁的 (…internal 0…) 形态仍按逐项判定保留。

@@ -4,6 +4,12 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
+## 0.16.0 (2026-12-08, pending release)
+
+- **Breaking minor** (contract: plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md):
+  - 4a line_status groundwork: each line gains cwd / workspaceId / previousSessionIds (deduped, most-recent-first, <=5); recoverable is unified to sessionExists (in-process or resolvable in the persistence layer).
+  - **Behavior change (defect fix)**: line_status.recoverable was `live OR has rebind history` and is now `sessionExists` - a Session that is on disk and can be rebound was previously reported as unrecoverable, which is the defect itself, not a silent semantic change.
+
 ## 0.15.4 (2026-12-08, released)
 
 - Delivery-gate D-section summary-line fix (post-release review 1): lib/rerun-consistency.mjs no longer counts an all-caps summary line such as `<KEY>: PASS (N checks)` as an item verdict; in the released state this produced 29 human-mode verdicts vs 28 JSON ones and a false NON_DETERMINISTIC (shipped in the package). Single-check gates with (… internal 0 …) stay as item verdicts.

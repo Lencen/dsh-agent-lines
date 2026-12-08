@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-lines",
-  "version": "0.15.4",
+  "version": "0.16.0",
   "description": "DSH Agent的会话团队：将多个会话组织成一个团队，由负责人会话进行统筹管理（社区插件）。",
   "type": "module",
   "license": "Apache-2.0",

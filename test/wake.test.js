@@ -217,7 +217,7 @@ test('P3-A retire：already 与 action 分离（首次 retired / 重复 none）'
 const MUTATION = {
   name: '把 needsRestart 分支改回旧行为 already:true',
   // 0.15.3：needsRestart 返回新增 recoverable/hint（加法位）——变异锚同步到新形态，不写死旧串
-  from: "      return { line: label, lifecycle: row.lifecycle, action: 'needsRestart', reasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionLive === true, hint }",
+  from: "      return { line: label, lifecycle: row.lifecycle, action: 'needsRestart', reasonCode, restartable: true, already: false, sessionId: row.session_id, recoverable: sessionExistsNow, hint }",
   to: '      return { line: label, lifecycle: row.lifecycle, already: true, sessionId: row.session_id }',
 }
 

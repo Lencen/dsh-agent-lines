@@ -197,6 +197,10 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ## What each version adds (business scenarios)
 
+### 0.16.0
+
+- **Breaking minor (in progress)**: line_status groundwork (cwd / workspaceId / previousSessionIds / recoverable unified to sessionExists); further items follow the contract.
+
 ### 0.15.4
 
 - **Delivery-gate summary-line fix**: the D section only counts item verdicts; `<KEY>: PASS (N checks)` summary lines no longer count (released state produced 29 vs 28 and a false NON_DETERMINISTIC).
