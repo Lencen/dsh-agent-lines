@@ -705,21 +705,35 @@ test('R-C21 两态自适应：待发布须点名两条登记 / 已发布须「�
     const leftover = (skips.skips || []).filter((s) => s && s.missing === '待发布版本')
     assert.equal(leftover.length, 0, 'R-C21 正（已发布）：待发布豁免必须已清理；实际=' + JSON.stringify(leftover))
   }
-  // 反（两态各一条）：把树翻成「另一种态」但不做对应登记 ⇒ C21 必红
-  // 反：副本里删掉 C14d 登记 ⇒ C21 必红，且 C14d 不再 SKIP-EXPECTED 而是 UNVERIFIED
+  // 反（**按态分支**，两态各一条反向）——0.15.3 返工 2：已发布态没有可删条目，不能无条件 filter「恰好删一条」
   const dir = localTmp('agent-lines-r-c21-')
   copyTree(dir)
   const wl = join(dir, 'criteria', 'expected-skips.json')
   const doc = JSON.parse(readFileSync(wl, 'utf8'))
-  const kept = doc.skips.filter((s) => !(String(s.check).includes('C14d') && s.missing === '待发布版本'))
-  assert.equal(kept.length, doc.skips.length - 1, 'R-C21 反：必须恰好删掉 C14d 一条')
-  writeFileSync(wl, JSON.stringify({ ...doc, skips: kept }, null, 2))
+  if (state.pending) {
+    // 待发布态：删掉 C14d 登记 ⇒ C21 必红（C14d 同时落 UNVERIFIED）
+    const kept = doc.skips.filter((s) => !(String(s.check).includes('C14d') && s.missing === '待发布版本'))
+    assert.equal(kept.length, doc.skips.length - 1, 'R-C21 反（待发布）：必须恰好删掉 C14d 一条')
+    writeFileSync(wl, JSON.stringify({ ...doc, skips: kept }, null, 2))
+  } else {
+    // 已发布态：把 CHANGELOG 中英节头翻回待发布但不登记豁免 ⇒ C21 必红（发布态不放行，语义并入本用例）
+    const leftovers = doc.skips.filter((s) => s && s.missing === '待发布版本')
+    assert.equal(leftovers.length, 0, 'R-C21 反（已发布）前提：待发布豁免必须已清理')
+    for (const [f, from, to] of [['CHANGELOG.md', '，已发布', '，待发布'], ['CHANGELOG.en.md', ', released', ', pending release']]) {
+      const p = join(dir, f); const s2 = readFileSync(p, 'utf8'); assert.ok(s2.includes(from), 'R-C21 反（已发布）锚必须命中 ' + f); writeFileSync(p, s2.replace(from, () => to))
+    }
+  }
   const result = gate(dir)
   const c21 = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C21'))
   assert.equal(c21?.pass, false, 'R-C21 反：C21 必红；实际=' + JSON.stringify(c21))
   assert.match(String(c21?.detail ?? ''), /C14d/, 'R-C21 反：必须点名缺的是 C14d；实际=' + JSON.stringify(c21?.detail))
   const c14d = (result.payload?.checks ?? []).find((c) => String(c.name).includes('C14d'))
-  assert.match(String(c14d?.detail ?? ''), /UNVERIFIED \(缺对象:白名单登记/, 'R-C21 反：C14d 必须落 UNVERIFIED（不装绿）；实际=' + JSON.stringify(c14d?.detail))
+  if (state.pending) {
+    assert.match(String(c14d?.detail ?? ''), /UNVERIFIED \(缺对象:白名单登记/, 'R-C21 反（待发布）：C14d 必须落 UNVERIFIED（不装绿）；实际=' + JSON.stringify(c14d?.detail))
+  } else {
+    // 已发布态反档：翻词后 registry 已见该版本 ⇒ C14d 判「豁免失效」mismatch（比 UNVERIFIED 更强），但绝不许落回 SKIP-EXPECTED
+    assert.ok(!/^SKIP-EXPECTED/.test(String(c14d?.detail || '')), 'R-C21 反（已发布）：C14d 不得再 SKIP-EXPECTED；实际=' + JSON.stringify(c14d?.detail))
+  }
   console.log('R-C21 红原文: ' + String(c21?.detail))
   console.log('R-C21 C14d 态: ' + String(c14d?.detail))
 })
@@ -730,11 +744,11 @@ test('R-C21 两态自适应：待发布须点名两条登记 / 已发布须「�
 //   ② 状态词写错（只翻中英 CHANGELOG 不改 README）⇒ C15 必红（证明自适应不是「改宽到永远绿」）。
 // ============================================================================
 
-test('P6-1 已发布态副本：三例自适应后仍绿（翻状态词 + 当前发布改到本版 + 豁免清理）', { timeout: 900_000 }, () => {
+test('P6-1 已发布态副本：三例自适应后仍绿（翻状态词 + 当前发布改到本版 + 豁免清理）', { timeout: 900_000 }, (t) => {
   const dir = localTmp('agent-lines-p6-1-')
   copyTree(dir)
   const state = releaseState(dir)
-  assert.equal(state.pending, true, 'P6-1 前提：主仓当前应为待发布态')
+  if (!state.pending) return t.skip('P6-1 前提不成立：本树已是已发布态，待发布→已发布 的翻态演练无对象（该态由 R-C15/R-C21 的已发布分支与 P6-2 覆盖）')
   assert.ok(state.prevReleased, 'P6-1 前提：必须能算出上一个已发布版本')
   // 翻成已发布态：CHANGELOG 中英同改（保 C20 同态）+ README 当前发布改到本版 + docs/index 一致 + 豁免清理
   for (const [f, from, to] of [
@@ -761,9 +775,10 @@ test('P6-1 已发布态副本：三例自适应后仍绿（翻状态词 + 当前
   console.log('P6-1 已发布态实测：' + String(c15?.name) + ' / ' + String(c21?.name))
 })
 
-test('P6-2 状态词写错（只翻 CHANGELOG 不改 README）⇒ C15 必红（自适应不是改宽到永远绿）', { timeout: 900_000 }, () => {
+test('P6-2 状态词写错（只翻 CHANGELOG 不改 README）⇒ C15 必红（自适应不是改宽到永远绿）', { timeout: 900_000 }, (t) => {
   const dir = localTmp('agent-lines-p6-2-')
   copyTree(dir)
+  if (!releaseState(dir).pending) return t.skip('P6-2 前提不成立：本树已是已发布态（本用例演练待发布→已发布 的错翻）；已发布态错翻由 R-C21 反档覆盖')
   for (const [f, from, to] of [['CHANGELOG.md', '，待发布', '，已发布'], ['CHANGELOG.en.md', ', pending release', ', released']]) {
     const p = join(dir, f); const s2 = readFileSync(p, 'utf8'); assert.ok(s2.includes(from), 'P6-2 锚必须命中 ' + f); writeFileSync(p, s2.replace(from, () => to))
   }
@@ -806,9 +821,9 @@ test('R-C22-b 删白名单项 ⇒ 该行若真的重复则 C22 必红（白名�
   console.log('R-C22-b 红原文: ' + String(c22?.detail))
 })
 
-test('R-C21-b 已发布态反向：把树翻成待发布但不登记豁免 ⇒ C21 必红（发布态不放行）', { timeout: 900_000 }, () => {
+test('R-C21-b 已发布态反向：把树翻成待发布但不登记豁免 ⇒ C21 必红（发布态不放行）', { timeout: 900_000 }, (t) => {
   const state = releaseState(TREE)
-  assert.equal(state.pending, true, 'R-C21-b 前提：当前树应为待发布态（否则本反向语义反转，需按态调整）')
+  if (!state.pending) return t.skip('已发布态由 R-C21 反档覆盖（翻词不登记 ⇒ 必红）；本用例只在待发布态建桩')
   const dir = localTmp('agent-lines-r-c21b-')
   copyTree(dir)
   // 制造「已发布态树里又写待发布词、却不登记豁免」的矛盾：中英同翻（保 C20 同态），并清掉豁免登记

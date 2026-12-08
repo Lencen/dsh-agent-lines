@@ -199,7 +199,7 @@ Known breakage and open gaps: [docs/KNOWN_ISSUES.en.md](docs/KNOWN_ISSUES.en.md)
 
 ### 0.15.3
 
-- **Release-state adaptive criteria**: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG state word; both released and pending trees must stay green (each with a reverse), so a release no longer turns the gate red.
+- **Release-state adaptive criteria**: P4-2 / R-C15 / R-C21 adapt to the CHANGELOG state word; both trees - before and after a release - must stay green (each with a reverse), so a hardcoded single state no longer turns the gate red on a release.
 
 ### 0.15.2
 
