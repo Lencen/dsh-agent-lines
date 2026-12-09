@@ -626,8 +626,13 @@ const noteSkip = (name, detail) => { skipNames.add(name); (jsonOutput ? console.
   })()
   const expectVersion = pending ? prevReleased : pkgVersion
   const targets = [
-    ['README.md', /当前发布[：:]\s*v?(\d+\.\d+\.\d+)/],
-    ['README.en.md', /Current release[：:]\s*v?(\d+\.\d+\.\d+)/],
+    // 2026-12-08（用户 19:55 业务化改写）：README 开头改「当前版本：x.y.z」口径——C15 同时认「当前发布 / 当前版本」与「Current release / Current」，
+    // 【收窄条件（QA 20:34 建议②，写死在这里避免无限期兼容）】**0.17.0 起**（当前 README 两文件已是新措辞，但夹具与历史副本仍需跑旧措辞）
+    // 删除对旧措辞（「当前发布：」/「Current release:」）的兼容分支，只保留 /当前版本[：:]/ 与 /Current[：:]/；收窄前须确认 w12 夹具已无旧措辞锚（当前：README 两文件旧措辞 0 命中）。
+    // 在此之前保留兼容：0.15.x/0.16.x 的既有 README 与分支副本仍可能是旧措辞（判据要能跑历史树）。
+    // 语义不变（仍是「声明态当前版本」），只是措辞更业务化；两态判定逻辑（pending 期望上一版 / 已发布期望本版）不动。
+    ['README.md', /当前(?:发布|版本)[：:]\s*v?(\d+\.\d+\.\d+)/],
+    ['README.en.md', /Current(?: release)?[：:]\s*v?(\d+\.\d+\.\d+)/],
   ]
   const bad = []
   if (pending && expectVersion === null) bad.push('待发布期找不到上一个已发布版本（CHANGELOG 扫描失败）')

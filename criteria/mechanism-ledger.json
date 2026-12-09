@@ -980,6 +980,277 @@
           "expect": "仅 G-RB-b 红"
         }
       ]
+    },
+    {
+      "id": "m-status-fields",
+      "name": "line_status 字段地基与 recoverable 统一（0.16.0 ④a）",
+      "contract": "line_status 每行给 cwd/workspaceId/previousSessionIds（去重、最近优先、≤5）；recoverable 与 line_wake 同名同义，都等于 sessionExists（进程内 live 或持久层可解析）",
+      "criteria": [
+        "test/w19-status-fields.test.js"
+      ],
+      "observability": [
+        "previousSessionIds",
+        "recoverable",
+        "workspaceId"
+      ],
+      "boundaries": [
+        "无持久化能力",
+        "cwd 取不到",
+        "workspace 未命中",
+        "多次 rebind"
+      ],
+      "fallback": "cwd/workspaceId 取不到给 null（不回填调用方路径）；recoverable 只在确实不可解析时 false",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "recoverable 恒 false -> 实测 J-ST-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_REVERSE=1 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-b\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "previousSessionIds 只取最后一次 -> 实测 J-ST-a-2 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_REVERSE=2 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-a-2\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "cwd 回填调用方路径 -> 实测 J-ST-a-2 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_REVERSE=3 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-a-2\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "端到端反向：只取最后一次 rebind / cwd 回填调用方路径 -> 实测 J-ST-a-3 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=2|3 node --test test/w19-status-fields.test.js",
+          "expect": "J-ST-a-3 红（实际 [\"sess-c\"] / 调用方路径）"
+        },
+        {
+          "case": "RUNTIME_REVERSE=2（运行时面：cwd 回填/只取最后一次）-> 实测 J-ST-a-3 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=2 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-a-3\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "RUNTIME_REVERSE=3（运行时面：cwd 回填/只取最后一次）-> 实测 J-ST-a-3 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-4A.md",
+          "how": "DSH_STATUS_FIELDS_RUNTIME_REVERSE=3 node --test test/w19-status-fields.test.js",
+          "expect": "红集=[\"J-ST-a-3\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        }
+      ]
+    },
+    {
+      "id": "m-needs-recovery",
+      "name": "needsRestart→needsRecovery 与 reasonCode 四码（0.16.0 ②③）",
+      "contract": "line_wake 未醒着时返回 action needsRecovery + needsRecovery:true（兼容位 deprecatedAction）；reasonCode 四码 session-unbound/session-gone/session-out-of-process/lease-missing（优先级 unbound>gone>out-of-process>lease-missing），兼容位 legacyReasonCode；hint 按码分叉",
+      "criteria": [
+        "test/w20-needs-recovery.test.js"
+      ],
+      "observability": [
+        "needsRecovery",
+        "deprecatedAction",
+        "reasonCode",
+        "legacyReasonCode"
+      ],
+      "boundaries": [
+        "空 session_id",
+        "进程与盘都没有",
+        "盘上有不在进程",
+        "无租约"
+      ],
+      "fallback": "判定取不到持久化能力时按可解析处理（与 index.sessionExists 同口径），不把不失信息的情况判成 gone",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "删兼容位赋值（out.needsRecovery/out.deprecatedAction）-> 实测 J-NR-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_NEEDS_RECOVERY_REVERSE=1 node --test test/w20-needs-recovery.test.js",
+          "expect": "红集=[\"J-NR-a\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "已恢复分支带兼容位 -> 实测 J-NR-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_NEEDS_RECOVERY_REVERSE=2 node --test test/w20-needs-recovery.test.js",
+          "expect": "红集=[\"J-NR-b\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "out-of-process 判成 gone -> 实测 J-RS-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_RECOVERY_CODE_REVERSE=1 node --test test/w20-needs-recovery.test.js",
+          "expect": "仅 J-RS-a 红"
+        },
+        {
+          "case": "legacyReasonCode 不映射 -> 实测 J-RS-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-NR-RS.md",
+          "how": "DSH_RECOVERY_CODE_REVERSE=2 node --test test/w20-needs-recovery.test.js",
+          "expect": "仅 J-RS-b 红"
+        }
+      ]
+    },
+    {
+      "id": "m-line-recover",
+      "name": "line_recover 一键恢复（七级阶梯 / 四值 action / blocked / 上下文与交接）",
+      "contract": "{line, allowRestart?=false}；阶梯：醒着持租约 none / 休眠 resumed / 本行 Session 在盘 rebound / 上一代在盘 rebound / 只能重建且未授权 none+blocked / 授权 restarted；返回 contextPreserved、needsHandoff、workspace{attached,workspaceId}、blocked、message、previousSessionIds",
+      "criteria": [
+        "test/w21-line-recover.test.js"
+      ],
+      "observability": [
+        "line_recover",
+        "contextPreserved",
+        "needsHandoff",
+        "restart-not-allowed",
+        "workspaceFallback"
+      ],
+      "boundaries": [
+        "manager 线不支持",
+        "retired 线",
+        "只能在盘 Session 恢复",
+        "取不到旧 cwd"
+      ],
+      "fallback": "取不到旧 Session cwd 时空建 Session 并返回 workspace.attached:false + workspaceFallback:true（不伪造归组）",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "AGENTS.md"
+      ],
+      "reverse": [
+        {
+          "case": "跳过醒着阶梯 -> 实测 J-RC-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=1 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-a 红"
+        },
+        {
+          "case": "跳过盘上 Session 阶梯 -> 实测 J-RC-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=2 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-b 红"
+        },
+        {
+          "case": "未授权改为抛错 -> 实测 J-RC-c 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=3 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-c 红（LINE_LEASE_HELD）"
+        },
+        {
+          "case": "restarted 时 needsHandoff 恒 false -> 实测 J-RC-d 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=4 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-d 红"
+        }
+      ]
+    },
+    {
+      "id": "tool:line_recover",
+      "name": "line_recover 工具（一键恢复阶梯）",
+      "contract": "同 m-line-recover：{line, allowRestart?=false} 七级阶梯，返回 action/contextPreserved/needsHandoff/workspace/blocked/message",
+      "criteria": [
+        "test/w21-line-recover.test.js"
+      ],
+      "observability": [
+        "line_recover",
+        "recoverLine",
+        "contextPreserved"
+      ],
+      "boundaries": [
+        "manager 线不支持",
+        "retired 线",
+        "只能重建时需 allowRestart"
+      ],
+      "fallback": "未授权返回 blocked 而非抛错；取不到旧 cwd 返回 workspaceFallback",
+      "docs": [
+        "AGENTS.md",
+        "docs/PROTOCOL.md"
+      ],
+      "reverse": [
+        {
+          "case": "跳过醒着阶梯 -> 实测 J-RC-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=1 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-a 红"
+        },
+        {
+          "case": "跳过盘上 Session 阶梯 -> 实测 J-RC-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=2 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-b 红"
+        },
+        {
+          "case": "未授权改为抛错 -> 实测 J-RC-c 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=3 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-c 红（LINE_LEASE_HELD）"
+        },
+        {
+          "case": "restarted 时 needsHandoff 恒 false -> 实测 J-RC-d 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-RC.md",
+          "how": "DSH_RECOVER_REVERSE=4 node --test test/w21-line-recover.test.js",
+          "expect": "仅 J-RC-d 红"
+        }
+      ]
+    },
+    {
+      "id": "m-api-status",
+      "name": "/api/status 只读状态 API（0.16.0 C）",
+      "contract": "GET /api/status（含 ?line= 单线、未知线 404、非 GET 405）；只读打开 DB、不写库不建快照、计算 2s 超时 503；响应体 schemaVersion/readOnly/generatedAt/source/counts/lines[]/unavailable[]；进程内面与持久层面一律 null+reason",
+      "criteria": [
+        "test/w22-api-status.test.js"
+      ],
+      "observability": [
+        "buildStatusSnapshot",
+        "schemaVersion",
+        "process-local-unavailable",
+        "unavailable"
+      ],
+      "boundaries": [
+        "DB 不存在",
+        "计算超时",
+        "进程内面不可达",
+        "WAL 共享内存件"
+      ],
+      "fallback": "DB 不存在 503；超时 503 timeout；不可达面 null+reason（不编造值）",
+      "docs": [
+        "docs/PROTOCOL.md",
+        "docs/ARCHITECTURE.md"
+      ],
+      "reverse": [
+        {
+          "case": "live 返回伪值 -> 实测 J-API-b 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=1 node --test test/w22-api-status.test.js",
+          "expect": "红集=[\"J-API-b\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "请求路径写库 -> 实测 J-API-d 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=2 node --test test/w22-api-status.test.js",
+          "expect": "红集=[\"J-API-d\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "放行非 GET -> 实测 J-API-a 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=3 node --test test/w22-api-status.test.js",
+          "expect": "红集=[\"J-API-a\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "pending/lastActivityAt/lease/counts 恒空 -> 实测 J-API-c 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_REVERSE=5 node --test test/w22-api-status.test.js",
+          "expect": "红集=[\"J-API-c\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        },
+        {
+          "case": "去掉 2s 超时 -> 实测 J-API-e 必红",
+          "evidence": "docs/reverse-evidence/2026-12-08-REVERSE-EVIDENCE-0160-API.md",
+          "how": "DSH_API_STATUS_TIMEOUT_REVERSE=1 node --test --test-name-pattern='J-API-e 2s' test/w22-api-status.test.js",
+          "expect": "红集=[\"J-API-e\"]（与 criteria/reverse-red-sets.json 完全相等，由 w23 J-RED-a 机器比对）"
+        }
+      ]
     }
   ]
 }

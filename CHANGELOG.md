@@ -4,6 +4,18 @@
 
 > 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。
 
+## 0.16.0 (2026-12-09，已发布)
+
+- **破坏性 minor**（契约见 plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md）：
+  - **C 只读状态 API**：`GET /api/status`（含 `?line=` 单线、未知线 404、非 GET 405、计算 2s 超时 503）；只读打开 DB、不写库不建快照；进程内面（live/materialized/activity）与持久层面（cwd/workspaceId）不可达时一律 `null` + `reason` 并在 `unavailable[]` 汇总。
+  - **① `line_recover`（新工具）**：一键恢复阶梯（醒着 none / 休眠 resumed / 本行或上一代 Session 在盘 rebound / 只能重建且授权 restarted），返回 `contextPreserved` / `needsHandoff` / `workspace{attached,workspaceId}` / `blocked`；未授权时返回 `blocked:'restart-not-allowed'` 而**不抛错**（两步用法写进 AGENTS 工具表）。
+  - **④b 行为变更**：`line_restart` 改为继承**旧 Session** 的 cwd 自动归组（不再沿用调用方 cwd）；取不到时明确 `workspace.attached:false` + `workspaceFallback:true`，不伪造归组。
+  - **④c 文案变更**：rebind/restart 通知分叉——绑回既有 Session 说「context preserved」，重建新 Session 说「context NOT inherited，需交接」。
+  - **BREAKING（②）**：`line_wake` 的 `action: 'needsRestart'` → `'needsRecovery'`，并新增布尔 `needsRecovery:true`；兼容位 `deprecatedAction:'needsRestart'` 保留一版（0.17.0 删）。按旧字符串分支的调用方请改判 `needsRecovery` 或 `deprecatedAction`。
+  - **BREAKING（③）**：`reasonCode` 拆四码 `session-unbound` / `session-gone` / `session-out-of-process` / `lease-missing`（判定优先级 unbound > gone > out-of-process > lease-missing）；兼容位 `legacyReasonCode` 按旧码回填（session-missing / session-and-lease-missing / lease-not-held），保留一版。**`session-out-of-process` 是小说事故的真实态**：Session 在持久层、不在本进程，可绑回、上下文保留。
+  - ④a line_status 地基：每行新增 cwd / workspaceId / previousSessionIds（去重、最近优先、≤5）；recoverable 统一为 sessionExists（进程内或持久层可解析）。
+  - **行为变更（修缺陷）**：line_status.recoverable 旧义「live ∨ 有 rebind 历史」→ 新义「sessionExists」——盘上 Session 明明可绑回却报不可恢复，属缺陷本体，非静默改义。
+
 ## 0.15.4 (2026-12-08，已发布)
 
 - 交付闸 D 段汇总行误判修复（发布后复核 ①）：lib/rerun-consistency.mjs 不再把「<全大写键>: PASS (N checks)」这类**汇总行**收成逐项判定；此前已发布态人读 29 条 vs --json 28 条 ⇒ 误报 NON_DETERMINISTIC（随包发布，任何「汇总行恰为 PASS」的被验物都会中招）。单检查门禁的 (…internal 0…) 形态仍按逐项判定保留。

@@ -4,6 +4,18 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
+## 0.16.0 (2026-12-09, released)
+
+- **Breaking minor** (contract: plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md):
+  - **C read-only status API**: `GET /api/status` (with `?line=` for a single line, 404 for an unknown line, 405 for non-GET, 503 on a 2s compute timeout); the DB is opened read-only, nothing is written and no snapshot files are created; process-local faces (live/materialized/activity) and persistence-layer faces (cwd/workspaceId) are reported as `null` + `reason` and summarised in `unavailable[]`.
+  - **1 `line_recover` (new tool)**: a recovery ladder (awake -> none / hibernating -> resumed / this or a previous Session on disk -> rebound / rebuild allowed -> restarted) returning `contextPreserved` / `needsHandoff` / `workspace{attached,workspaceId}` / `blocked`; when a rebuild is not allowed it returns `blocked:'restart-not-allowed'` instead of throwing (two-step usage documented in the AGENTS tool table).
+  - **4b behavior change**: `line_restart` now inherits the **old Session** cwd for automatic grouping (no longer the caller cwd); when unavailable it reports `workspace.attached:false` + `workspaceFallback:true` instead of faking a group.
+  - **4c wording change**: rebind/restart notifications now branch - rebinding an existing Session says "context preserved", rebuilding says "context NOT inherited, hand off first".
+  - **BREAKING (2)**: `line_wake` `action` changes from `needsRestart` to `needsRecovery`, plus a boolean `needsRecovery:true`; the compatibility field `deprecatedAction:'needsRestart'` is kept for one minor (removed in 0.17.0). Callers branching on the old string should switch to `needsRecovery` or `deprecatedAction`.
+  - **BREAKING (3)**: `reasonCode` is split into four codes `session-unbound` / `session-gone` / `session-out-of-process` / `lease-missing` (precedence unbound > gone > out-of-process > lease-missing); the compatibility field `legacyReasonCode` carries the old codes (session-missing / session-and-lease-missing / lease-not-held) for one minor. **`session-out-of-process` is the real state from the novel-team incident**: the Session is in the persistence layer but not in this process - it can be rebound with its context preserved.
+  - 4a line_status groundwork: each line gains cwd / workspaceId / previousSessionIds (deduped, most-recent-first, <=5); recoverable is unified to sessionExists (in-process or resolvable in the persistence layer).
+  - **Behavior change (defect fix)**: line_status.recoverable was `live OR has rebind history` and is now `sessionExists` - a Session that is on disk and can be rebound was previously reported as unrecoverable, which is the defect itself, not a silent semantic change.
+
 ## 0.15.4 (2026-12-08, released)
 
 - Delivery-gate D-section summary-line fix (post-release review 1): lib/rerun-consistency.mjs no longer counts an all-caps summary line such as `<KEY>: PASS (N checks)` as an item verdict; in the released state this produced 29 human-mode verdicts vs 28 JSON ones and a false NON_DETERMINISTIC (shipped in the package). Single-check gates with (… internal 0 …) stay as item verdicts.

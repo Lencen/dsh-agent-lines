@@ -1,20 +1,22 @@
 # dsh-agent-lines
 
-> **给 agent：第一次用先读 [docs/AI-USAGE.md](docs/AI-USAGE.md)**（五步建团队，不要扫源码/试错）。
-
 [English](README.en.md) | 中文
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前发布：v0.15.4（2026-12-08；回退位 v0.15.3）——0.15.4 = 热修判据自身两处缺陷（交付闸汇总行误判 / registry 探测预算过紧）；0.15.3 = 判据发布态两态自适应（发布前后两态都必须绿，各配反向）+ C22 README 行段去重判据 + Chrome 锁路径可覆写（`DSH_EMPTY_STATE_CHROME_LOCK`）+ `line_status` 的 needsRestart 给出 `line_rebind` 提示（加法位 `recoverable`）；0.15.2 = G12 急缓插队（默认关闭 D1013）+ P0 兼容层（DSH 0.2.2-rc.5 后团队板可用）；0.15.1 = 三处可见变化（卡死可见 / 对方忙时不再白等 / 心跳不再白写）+ 13 条判据缺陷修复；详见 CHANGELOG。
-
-> **已知问题（0.15.1）**：DSH 0.2.2-rc.5 已移除 agentTeams 的 `tryMembership` / `listMembers`，团队板与指标在该版本上不可用（`line_team_board` 返回 `available:false`，快照停更）。修复在 0.15.2（P0，台账 D992）；临时 workaround：用 `team_task_list` 的结果重建 `team-board.json`。市场 L5 验证记录截至 0.14.2（2026-11-25），0.15.1 待复测。
+> 当前版本：0.16.0（2026-12-09），可回退到 0.15.4。
+>
+> 这一版让团队协作更可靠：消息不会悄悄丢，卡住能被看见，成员忙时不再白等；负责人交接更省事，自检在版本发布前后都能稳定跑通。详见 [CHANGELOG](CHANGELOG.md)。
 
 > DeepSeek Harness 社区插件，不是 DeepSeek 官方产品。
 
 > **100% Vibe Coding、维护期。**
 >
 > 范围与稳定面见 [使用边界](docs/USAGE-BOUNDARY.md)：负责长期角色/消息/交接/只读看板；不负责 DAG、跨机、多团队。
+
+> 第一次用？先看 5 分钟上手指南：[docs/AI-USAGE.md](docs/AI-USAGE.md)（五步建团队）。
+
+> 还在改进：一个团队暂时不能跨多台机器协作；官网的市场演示页验证记录稍后更新。
 
 DSH Agent的会话团队，将多个会话组织成一个团队，由负责人会话进行统筹管理。
 
@@ -197,6 +199,10 @@ L1 管理线会话（用户只说目标）
 已知会坏的地方与待修缺口：[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 
 ## 版本能力与业务场景
+
+### 0.16.0
+
+- **破坏性 minor（进行中）**：line_status 地基（cwd / workspaceId / previousSessionIds / recoverable 统一 sessionExists）；后续 item 按契约推进。
 
 ### 0.15.4
 
@@ -751,7 +757,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.4`（2026-12-08；回退位 `0.15.3`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.16.0`（2026-12-09；回退位 `0.15.4`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 
