@@ -4,7 +4,7 @@
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> 当前版本：0.15.4（2026-12-08），可回退到 0.15.3。
+> 当前版本：0.16.0（2026-12-09），可回退到 0.15.4。
 >
 > 这一版让团队协作更可靠：消息不会悄悄丢，卡住能被看见，成员忙时不再白等；负责人交接更省事，自检在版本发布前后都能稳定跑通。详见 [CHANGELOG](CHANGELOG.md)。
 
@@ -757,7 +757,7 @@ claim 不会对每个新会话自动执行：需要用户明确要求，或运�
 
 ## 状态
 
-当前发布 `0.15.4`（2026-12-08；回退位 `0.15.3`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
+当前发布 `0.16.0`（2026-12-09；回退位 `0.15.4`）（维护期）；G12 急缓插队默认关（priority.enabled 控制）。请同时锁定 DSH 与插件版本；升级前读 CHANGELOG / KNOWN_ISSUES。
 
 ## 致谢
 

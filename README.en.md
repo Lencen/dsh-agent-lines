@@ -4,7 +4,7 @@ English | [中文](README.md)
 
 GitHub: [Lencen/dsh-agent-lines](https://github.com/Lencen/dsh-agent-lines)
 
-> Current: 0.15.4 (2026-12-08), rollback to 0.15.3 available.
+> Current: 0.16.0 (2026-12-09), rollback to 0.15.4 available.
 >
 > This release makes team collaboration more reliable: messages are no longer silently lost, stalls are visible, members no longer wait in vain, handoffs are simpler, and release checks run steadily before and after a release. See [CHANGELOG](CHANGELOG.en.md).
 
@@ -738,7 +738,7 @@ This is transport-level protection. It does not guarantee that two agents will n
 
 ## Status
 
-Current release `0.15.4` (2026-12-08; fallback `0.15.3`) (maintenance phase); G12 urgent priority is off by default (priority.enabled). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
+Current release `0.16.0` (2026-12-09; fallback `0.15.4`) (maintenance phase); G12 urgent priority is off by default (priority.enabled). Pin both the DSH version and this plugin's version; read CHANGELOG / KNOWN_ISSUES before upgrading.
 
 ## Credits
 

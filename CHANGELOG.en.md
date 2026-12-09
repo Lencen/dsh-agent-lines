@@ -4,7 +4,7 @@ English | [中文](CHANGELOG.md)
 
 > Translated both ways: state words must match per version — 已发布 / 待发布 / 未发布 (en: released / pending release / unreleased); changing one side requires the other to follow (see gate C20).
 
-## 0.16.0 (2026-12-08, pending release)
+## 0.16.0 (2026-12-09, released)
 
 - **Breaking minor** (contract: plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md):
   - **C read-only status API**: `GET /api/status` (with `?line=` for a single line, 404 for an unknown line, 405 for non-GET, 503 on a 2s compute timeout); the DB is opened read-only, nothing is written and no snapshot files are created; process-local faces (live/materialized/activity) and persistence-layer faces (cwd/workspaceId) are reported as `null` + `reason` and summarised in `unavailable[]`.

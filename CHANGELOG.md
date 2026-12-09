@@ -4,7 +4,7 @@
 
 > 中英互为翻译：状态词逐版本一致——已发布 / 待发布 / 未发布（en: released / pending release / unreleased），一侧改动另一侧必须同步（见门禁 C20）。
 
-## 0.16.0 (2026-12-08，待发布)
+## 0.16.0 (2026-12-09，已发布)
 
 - **破坏性 minor**（契约见 plugin-team/releases/2026-12-08-CONTRACT-0.16.0.md）：
   - **C 只读状态 API**：`GET /api/status`（含 `?line=` 单线、未知线 404、非 GET 405、计算 2s 超时 503）；只读打开 DB、不写库不建快照；进程内面（live/materialized/activity）与持久层面（cwd/workspaceId）不可达时一律 `null` + `reason` 并在 `unavailable[]` 汇总。
